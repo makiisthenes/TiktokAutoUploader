@@ -104,6 +104,18 @@ computer. In Go code: `go get github.com/makiisthenes/TiktokAutoUploader/go`. Se
 
 <br>
 
+<p align="center">
+  <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=tiktokautouploader_github_sponsorship">
+    <img src="https://raw.githubusercontent.com/makiisthenes/TiktokAutoUploader/main/docs/images/byteful-banner.png" alt="Byteful — ethically sourced proxies, built in the UK" width="420">
+  </a>
+</p>
+
+[**Byteful**](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=tiktokautouploader_github_sponsorship) supplies ethical residential, mobile, ISP and datacenter proxies, plus scraping and AI automation tools.
+
+> **Get 10% off residential proxies** with code `TIKTOKUPLOAD10` — [Get proxies from Byteful →](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=tiktokautouploader_github_sponsorship)
+
+<br>
+
 <!-- RapidProxy placement ended 5 December 2026 — restore this block to bring it back.
 <p align="center">
   <a href="https://www.rapidproxy.io/?ref=devhunt">
