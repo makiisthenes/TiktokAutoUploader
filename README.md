@@ -104,6 +104,7 @@ computer. In Go code: `go get github.com/makiisthenes/TiktokAutoUploader/go`. Se
 
 <br>
 
+<!-- RapidProxy placement ended 5 December 2026 — restore this block to bring it back.
 <p align="center">
   <a href="https://www.rapidproxy.io/?ref=devhunt">
     <img src="https://raw.githubusercontent.com/makiisthenes/TiktokAutoUploader/main/docs/images/rapidproxy-banner.png" alt="RapidProxy — 90M+ residential proxies in 195+ countries" width="420">
@@ -113,6 +114,7 @@ computer. In Go code: `go get github.com/makiisthenes/TiktokAutoUploader/go`. Se
 [**RapidProxy**](https://www.rapidproxy.io/?ref=devhunt) provides 90M+ residential IPs across 195+ countries, with sticky and rotating sessions, HTTP(S)/SOCKS5 and high concurrency. Assign a separate session per account for cleaner IP isolation. Traffic never expires, with flexible geo-targeting and 99.99% uptime.
 
 > **Get 10% off** with code `RAPID10` — [Try RapidProxy →](https://www.rapidproxy.io/?ref=devhunt)
+-->
 
 <!-- Swiftproxy placement paused — restore this block to bring it back.
 <p align="center">
