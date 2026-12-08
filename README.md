@@ -93,6 +93,18 @@ computer. In Go code: `go get github.com/makiisthenes/TiktokAutoUploader/go`. Se
 <br>
 
 <p align="center">
+  <a href="https://mangoproxy.com/prod-isp-static/?utm_source=makiisthenes&utm_medium=partner&utm_campaign=makiisthenes_github">
+    <img src="https://raw.githubusercontent.com/makiisthenes/TiktokAutoUploader/main/docs/images/mangoproxy-banner.png" alt="MangoProxy — residential, ISP, datacenter and mobile proxies" width="420">
+  </a>
+</p>
+
+[**MangoProxy**](https://mangoproxy.com/prod-isp-static/?utm_source=makiisthenes&utm_medium=partner&utm_campaign=makiisthenes_github) provides reliable residential, ISP, datacenter and mobile proxies with global coverage.
+
+> **Get 7% off Static ISP proxies** with code `MAKIISTHENES` — [Get proxies from MangoProxy →](https://mangoproxy.com/prod-isp-static/?utm_source=makiisthenes&utm_medium=partner&utm_campaign=makiisthenes_github)
+
+<br>
+
+<p align="center">
   <a href="https://www.rapidproxy.io/?ref=devhunt">
     <img src="https://raw.githubusercontent.com/makiisthenes/TiktokAutoUploader/main/docs/images/rapidproxy-banner.png" alt="RapidProxy — 90M+ residential proxies in 195+ countries" width="420">
   </a>
