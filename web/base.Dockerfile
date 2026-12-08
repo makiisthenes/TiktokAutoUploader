@@ -10,9 +10,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 
-# ffmpeg merges YouTube audio/video streams.
+# ffmpeg merges YouTube audio/video streams. libatomic1 is needed by the
+# Node.js binary bundled with Playwright (1.65+), which the slim image lacks.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl ffmpeg fonts-liberation fonts-noto-cjk \
+        ca-certificates curl ffmpeg fonts-liberation fonts-noto-cjk libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

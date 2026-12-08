@@ -31,9 +31,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     AUTOTOK_HOME=/data \
     AUTOTOK_VIDEOS_DIR=/data/videos
 
-# ffmpeg merges YouTube audio and video streams.
+# ffmpeg merges YouTube audio and video streams. libatomic1 is needed by the
+# Node.js binary bundled with Playwright (1.65+), which the slim image lacks.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
