@@ -23,6 +23,9 @@ type tiktokReplies struct {
 	publishDrop   bool
 	applyStatus   int
 	authJSON      any
+	// storage answers a storage request with an HTTP status, or 0 to drop the connection;
+	// nil answers 200.
+	storage func(r *http.Request) int
 }
 
 func fakeTikTok(t *testing.T, o tiktokReplies) *fakeNet {
@@ -43,7 +46,16 @@ func fakeTikTok(t *testing.T, o tiktokReplies) *fakeNet {
 		path := r.URL.Path
 		switch {
 		case r.Host == "upload.example" && strings.HasPrefix(path, "/tos/abc"):
-			writeJSON(w, 200, map[string]any{})
+			status := 200
+			if o.storage != nil {
+				status = o.storage(r)
+			}
+			if status == 0 {
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+				return
+			}
+			writeJSON(w, status, map[string]any{})
 		case strings.HasPrefix(path, "/api/v1/web/project/create/"):
 			w.Header().Set("Set-Cookie", "msToken=MS123; Domain=.tiktok.com; Path=/")
 			writeJSON(w, 200, map[string]any{"project": map[string]any{"project_id": "p1"}})
@@ -438,5 +450,81 @@ func TestFormEncodeMatchesURLSearchParams(t *testing.T) {
 	got := formEncode([][2]string{{"a b", "x*y~z/=&"}, {"_", "-."}})
 	if want := "a+b=x*y%7Ez%2F%3D%26&_=-."; got != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func retryClient(t *testing.T, acct *Account, signer *stubSigner) *Client {
+	t.Helper()
+	c, err := NewClientForAccount(acct, &ClientOptions{Signer: signer, RetryDelay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// failFirst answers the first n matching storage requests with status, the rest with 200.
+func failFirst(phase string, n, status int) func(r *http.Request) int {
+	seen := 0
+	return func(r *http.Request) int {
+		if r.URL.Query().Get("phase") != phase || (phase == "transfer" && r.URL.Query().Get("partNumber") != "1") {
+			return 200
+		}
+		seen++
+		if seen <= n {
+			return status
+		}
+		return 200
+	}
+}
+
+func TestFinishIsRetriedAfter499WhileStorageMergesParts(t *testing.T) {
+	_, signer, video, acct := setupClient(t)
+	f := fakeTikTok(t, tiktokReplies{storage: failFirst("finish", 1, 499)})
+	result, err := retryClient(t, acct, signer).Upload(context.Background(), video, "big file", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.VideoID != "v123" || len(f.find("phase=finish")) != 2 {
+		t.Fatalf("video %q, finish calls %d", result.VideoID, len(f.find("phase=finish")))
+	}
+}
+
+func TestFinishThatKeepsFailingGivesUpWithARetryableError(t *testing.T) {
+	_, signer, video, acct := setupClient(t)
+	f := fakeTikTok(t, tiktokReplies{storage: failFirst("finish", 100, 499)})
+	_, err := retryClient(t, acct, signer).Upload(context.Background(), video, "big file", nil)
+	var ue *UploadError
+	if !errors.As(err, &ue) || ue.Status != 499 || !ue.Retryable() || !strings.Contains(err.Error(), "finish upload: HTTP 499") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := len(f.find("phase=finish")); got != finishAttempts {
+		t.Fatalf("finish calls %d, want %d", got, finishAttempts)
+	}
+	if len(f.find("/project/post/")) != 0 {
+		t.Fatal("published after a failed finish")
+	}
+}
+
+func TestNetworkErrorOnAPartIsRetried(t *testing.T) {
+	_, signer, video, acct := setupClient(t)
+	fakeTikTok(t, tiktokReplies{storage: failFirst("transfer", 1, 0)})
+	result, err := retryClient(t, acct, signer).Upload(context.Background(), video, "flaky dns", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.VideoID != "v123" {
+		t.Fatalf("video %q", result.VideoID)
+	}
+}
+
+func TestHTTPErrorOnAPartIsNotRetried(t *testing.T) {
+	_, signer, video, acct := setupClient(t)
+	f := fakeTikTok(t, tiktokReplies{storage: failFirst("transfer", 100, 403)})
+	_, err := retryClient(t, acct, signer).Upload(context.Background(), video, "x", nil)
+	if err == nil || !strings.Contains(err.Error(), "upload part 1: HTTP 403") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := len(f.find("phase=transfer")); got != 1 {
+		t.Fatalf("part calls %d, want 1", got)
 	}
 }

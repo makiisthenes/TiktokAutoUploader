@@ -17,6 +17,7 @@ import {
   type Signature,
   type SignerLike,
 } from "../src/index.ts";
+import { FINISH_ATTEMPTS } from "../src/uploader.ts";
 import { isolatedHome, mockNetwork, recordCall, writeVideo, type Call } from "./helpers.ts";
 
 const TT = "https://www.tiktok.com";
@@ -301,4 +302,54 @@ test("the account's proxy is used unless overridden", () => {
   assert.equal(new Client(withProxy).proxy?.host, "h.example");
   assert.equal(new Client(withProxy, { proxy: false }).proxy, null);
   assert.equal(new Client(withProxy, { proxy: "socks5://o.example:1080" }).proxy?.scheme, "socks5");
+});
+
+function storageReply(phase: string, reply: { status?: number; error?: Error }, times = 1) {
+  const interceptor = network.agent.get(UPLOAD).intercept({
+    method: "POST",
+    path: (p: string) => p.startsWith("/tos/abc") && p.includes(`phase=${phase}`) && (phase !== "transfer" || p.includes("partNumber=1&")),
+  });
+  if (reply.error) {
+    interceptor.replyWithError(reply.error).times(times);
+  } else {
+    interceptor.reply((opts) => {
+      recordCall(network.calls, UPLOAD, opts);
+      return { statusCode: reply.status ?? 200, data: "" };
+    }).times(times);
+  }
+}
+
+test("finish is retried after HTTP 499 while storage merges the parts", async () => {
+  storageReply("finish", { status: 499 });
+  mockTikTok(network.agent, network.calls);
+  const result = await new Client(account, { signer, retryDelayMs: 0 }).upload(video, "big file");
+  assert.equal(result.videoId, "v123");
+  assert.equal(network.calls.filter((c) => c.url.includes("phase=finish")).length, 2);
+});
+
+test("a finish that keeps failing gives up with a retryable error", async () => {
+  storageReply("finish", { status: 499 }, FINISH_ATTEMPTS);
+  mockTikTok(network.agent, network.calls);
+  await assert.rejects(new Client(account, { signer, retryDelayMs: 0 }).upload(video, "big file"), (e: UploadError) => {
+    assert.ok(e instanceof UploadError);
+    assert.match(e.message, /finish upload: HTTP 499/);
+    assert.equal(e.retryable, true);
+    return true;
+  });
+  assert.equal(network.calls.filter((c) => c.url.includes("phase=finish")).length, FINISH_ATTEMPTS);
+  assert.equal(network.calls.filter((c) => c.url.includes("/project/post/")).length, 0);
+});
+
+test("a network error on a part is retried", async () => {
+  storageReply("transfer", { error: new Error("getaddrinfo failed") });
+  mockTikTok(network.agent, network.calls);
+  const result = await new Client(account, { signer, retryDelayMs: 0 }).upload(video, "flaky dns");
+  assert.equal(result.videoId, "v123");
+});
+
+test("an HTTP error on a part is not retried", async () => {
+  storageReply("transfer", { status: 403 });
+  mockTikTok(network.agent, network.calls);
+  await assert.rejects(new Client(account, { signer, retryDelayMs: 0 }).upload(video, "x"), /upload part 1: HTTP 403/);
+  assert.equal(network.calls.filter((c) => c.url.includes("phase=transfer")).length, 1);
 });
