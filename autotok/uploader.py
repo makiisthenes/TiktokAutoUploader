@@ -39,6 +39,12 @@ MAX_SCHEDULE = timedelta(days=30)
 # TikTok gives some accounts 30 days to schedule and others only 10, depending on account and region.
 SHORT_SCHEDULE_WINDOW = timedelta(days=10)
 CHUNK_SIZE = 5 * 1024 * 1024
+# Transient failures while moving bytes to storage are retried; nothing is published yet.
+RETRY_DELAY = 10.0
+PART_ATTEMPTS = 3
+# For large files the storage host answers the first "finish" with HTTP 499 after ~15 s
+# while it keeps merging the parts; asking again a few seconds later succeeds.
+FINISH_ATTEMPTS = 6
 DEFAULT_DATACENTER = "useast2a"
 AID = 1988
 
@@ -89,6 +95,18 @@ def schedule_delay(schedule: Schedule, now: datetime | None = None) -> timedelta
     if not MIN_SCHEDULE <= delay <= MAX_SCHEDULE:
         raise ValidationError("TikTok only accepts schedules between 15 minutes and 30 days ahead")
     return delay
+
+
+def _retrying(send, *, attempts: int, retry_if):
+    """Call ``send`` until it succeeds, retrying UploadErrors accepted by ``retry_if``."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return send()
+        except UploadError as exc:
+            if attempt == attempts or not retry_if(exc):
+                raise
+            log.warning("%s; retrying in %.0f s (%d/%d)", exc, RETRY_DELAY, attempt, attempts - 1)
+            time.sleep(RETRY_DELAY)
 
 
 def _visibility(value) -> int:
@@ -310,18 +328,22 @@ class Client:
                 part += 1
                 crc = _crc32(chunk)
                 crcs.append(crc)
-                self._request(
-                    session, "POST",
-                    f"https://{upload_host}/{store_uri}?partNumber={part}&uploadID={upload_id}&phase=transfer",
-                    f"upload part {part}",
-                    headers={
-                        "Authorization": store_auth,
-                        "Content-Type": "application/octet-stream",
-                        "Content-Disposition": 'attachment; filename="undefined"',
-                        "Content-Crc32": crc,
-                    },
-                    data=chunk,
-                    timeout=max(self.timeout, 120),
+                _retrying(
+                    lambda: self._request(
+                        session, "POST",
+                        f"https://{upload_host}/{store_uri}?partNumber={part}&uploadID={upload_id}&phase=transfer",
+                        f"upload part {part}",
+                        headers={
+                            "Authorization": store_auth,
+                            "Content-Type": "application/octet-stream",
+                            "Content-Disposition": 'attachment; filename="undefined"',
+                            "Content-Crc32": crc,
+                        },
+                        data=chunk,
+                        timeout=max(self.timeout, 120),
+                    ),
+                    attempts=PART_ATTEMPTS,
+                    retry_if=lambda exc: exc.status is None,
                 )
                 log.debug("uploaded part %d (%d bytes)", part, len(chunk))
         if not crcs:
@@ -330,12 +352,16 @@ class Client:
         # Finishing the multipart upload goes straight to the storage host
         # without TikTok's cookies, like the web client does.
         with proxied_session(self.proxy) as bare:
-            self._request(
-                bare, "POST",
-                f"https://{upload_host}/{store_uri}?uploadID={upload_id}&phase=finish&uploadmode=part",
-                "finish upload",
-                headers={"Authorization": store_auth, "Content-Type": "text/plain;charset=UTF-8"},
-                data=",".join(f"{i + 1}:{c}" for i, c in enumerate(crcs)),
+            _retrying(
+                lambda: self._request(
+                    bare, "POST",
+                    f"https://{upload_host}/{store_uri}?uploadID={upload_id}&phase=finish&uploadmode=part",
+                    "finish upload",
+                    headers={"Authorization": store_auth, "Content-Type": "text/plain;charset=UTF-8"},
+                    data=",".join(f"{i + 1}:{c}" for i, c in enumerate(crcs)),
+                ),
+                attempts=FINISH_ATTEMPTS,
+                retry_if=lambda exc: exc.status in (None, 499),
             )
 
         self._request(

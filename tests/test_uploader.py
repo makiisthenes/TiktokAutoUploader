@@ -277,3 +277,58 @@ def test_scheduled_datetime_is_kept_exactly(client, video_file):
     when = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=2)
     result = client.upload(video_file, "later", schedule=when)
     assert result.scheduled_for == when
+
+
+def _uploads(phase):
+    return [c for c in responses.calls if f"phase={phase}" in c.request.url]
+
+
+@pytest.fixture
+def no_retry_delay(monkeypatch):
+    monkeypatch.setattr(uploader_mod, "RETRY_DELAY", 0)
+
+
+@responses.activate
+def test_finish_499_is_retried_until_storage_merges_parts(client, video_file, no_retry_delay):
+    responses.add(responses.POST, f"https://{UPLOAD_HOST}/tos/abc", status=499, body="",
+                  match=[matchers.query_param_matcher({"phase": "finish"}, strict_match=False)])
+    mock_tiktok(responses)
+    result = client.upload(video_file, "big file")
+    assert result.video_id == "v123"
+    assert len(_uploads("finish")) == 2
+
+
+@responses.activate
+def test_finish_that_keeps_failing_gives_up_with_retryable_error(client, video_file, no_retry_delay):
+    mock_tiktok(responses)
+    responses.remove(responses.POST, f"https://{UPLOAD_HOST}/tos/abc")
+    responses.add(responses.POST, f"https://{UPLOAD_HOST}/tos/abc", json={},
+                  match=[matchers.query_param_matcher({"phase": "transfer"}, strict_match=False)])
+    responses.add(responses.POST, f"https://{UPLOAD_HOST}/tos/abc", status=499, body="",
+                  match=[matchers.query_param_matcher({"phase": "finish"}, strict_match=False)])
+    with pytest.raises(UploadError, match="finish upload: HTTP 499") as err:
+        client.upload(video_file, "big file")
+    assert err.value.retryable is True
+    assert len(_uploads("finish")) == uploader_mod.FINISH_ATTEMPTS
+    assert not [c for c in responses.calls if "/project/post/" in c.request.url]
+
+
+@responses.activate
+def test_network_error_on_part_is_retried(client, video_file, no_retry_delay):
+    responses.add(responses.POST, f"https://{UPLOAD_HOST}/tos/abc",
+                  body=requests.ConnectionError("getaddrinfo failed"),
+                  match=[matchers.query_param_matcher({"phase": "transfer", "partNumber": "1"}, strict_match=False)])
+    mock_tiktok(responses)
+    result = client.upload(video_file, "flaky dns")
+    assert result.video_id == "v123"
+    assert len([c for c in _uploads("transfer") if "partNumber=1&" in c.request.url]) == 2
+
+
+@responses.activate
+def test_http_error_on_part_is_not_retried(client, video_file, no_retry_delay):
+    responses.add(responses.POST, f"https://{UPLOAD_HOST}/tos/abc", status=403, body="denied",
+                  match=[matchers.query_param_matcher({"phase": "transfer"}, strict_match=False)])
+    mock_tiktok(responses)
+    with pytest.raises(UploadError, match="upload part 1: HTTP 403"):
+        client.upload(video_file, "x")
+    assert len(_uploads("transfer")) == 1
