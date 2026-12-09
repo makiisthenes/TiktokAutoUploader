@@ -30,7 +30,14 @@ const (
 	// and region.
 	shortScheduleWindow = 10 * 24 * time.Hour
 	// DefaultChunkSize is how many bytes each upload request carries.
-	DefaultChunkSize  = 5 * 1024 * 1024
+	DefaultChunkSize = 5 * 1024 * 1024
+	// DefaultRetryDelay is the wait between retries of a failed storage request.
+	DefaultRetryDelay = 10 * time.Second
+	// Transient failures while moving bytes to storage are retried; nothing is published yet.
+	partAttempts = 3
+	// For large files the storage host answers the first "finish" with HTTP 499 after ~15 s
+	// while it keeps merging the parts; asking again a few seconds later succeeds.
+	finishAttempts    = 6
 	defaultDatacenter = "useast2a"
 	tiktokAID         = "1988"
 	tiktokURL         = "https://www.tiktok.com"
@@ -82,6 +89,8 @@ type ClientOptions struct {
 	Signer URLSigner
 	// ChunkSize is how many bytes each upload request carries (default 5 MiB).
 	ChunkSize int
+	// RetryDelay is the wait between retries of a failed storage request (default 10s).
+	RetryDelay time.Duration
 	// Store is where NewClient loads the account from (default: AccountsDir()).
 	Store *AccountStore
 	// Browser is the browser provider for the default signer ("" for AUTOTOK_BROWSER's).
@@ -99,9 +108,10 @@ type Client struct {
 	Timeout   time.Duration
 	// Signer signs the publish request; nil starts a headless Signer for each upload. See
 	// NewSigner to keep one for many uploads.
-	Signer    URLSigner
-	chunkSize int
-	browser   string
+	Signer     URLSigner
+	chunkSize  int
+	retryDelay time.Duration
+	browser    string
 }
 
 // NewClient returns a client for the saved account called name, using its saved proxy unless
@@ -128,12 +138,13 @@ func NewClientForAccount(acct *Account, opts *ClientOptions) (*Client, error) {
 			"account '%s' has no TikTok session. Log in first: autotok login -n %s", acct.Name, acct.Name)}}
 	}
 	c := &Client{
-		Account:   acct,
-		UserAgent: acct.UserAgent,
-		Timeout:   opts.Timeout,
-		Signer:    opts.Signer,
-		chunkSize: opts.ChunkSize,
-		browser:   opts.Browser,
+		Account:    acct,
+		UserAgent:  acct.UserAgent,
+		Timeout:    opts.Timeout,
+		Signer:     opts.Signer,
+		chunkSize:  opts.ChunkSize,
+		retryDelay: opts.RetryDelay,
+		browser:    opts.Browser,
 	}
 	var err error
 	switch {
@@ -154,6 +165,9 @@ func NewClientForAccount(acct *Account, opts *ClientOptions) (*Client, error) {
 	}
 	if c.chunkSize <= 0 {
 		c.chunkSize = DefaultChunkSize
+	}
+	if c.retryDelay <= 0 {
+		c.retryDelay = DefaultRetryDelay
 	}
 	return c, nil
 }
@@ -534,16 +548,19 @@ func (c *Client) transfer(ctx context.Context, client *httpClient, source videoS
 		crc := fmt.Sprintf("%08x", crc32.ChecksumIEEE(chunk))
 		crcs = append(crcs, crc)
 		partURL := "https://" + uploadHost + "/" + storeURI + "?partNumber=" + strconv.Itoa(part) + "&uploadID=" + uploadID + "&phase=transfer"
-		_, err := c.request(ctx, client, "POST", partURL, "upload part "+strconv.Itoa(part), tiktokRequest{
-			headers: map[string]string{
-				"authorization":       storeAuth,
-				"content-type":        "application/octet-stream",
-				"content-disposition": `attachment; filename="undefined"`,
-				"content-crc32":       crc,
-			},
-			body: chunk, hasBody: true,
-			// A total (not idle) timeout, so leave room for slow proxies.
-			timeout: max(c.Timeout, 5*time.Minute),
+		err := c.retrying(ctx, partAttempts, func(e *UploadError) bool { return e.Status == 0 }, func() error {
+			_, err := c.request(ctx, client, "POST", partURL, "upload part "+strconv.Itoa(part), tiktokRequest{
+				headers: map[string]string{
+					"authorization":       storeAuth,
+					"content-type":        "application/octet-stream",
+					"content-disposition": `attachment; filename="undefined"`,
+					"content-crc32":       crc,
+				},
+				body: chunk, hasBody: true,
+				// A total (not idle) timeout, so leave room for slow proxies.
+				timeout: max(c.Timeout, 5*time.Minute),
+			})
+			return err
 		})
 		if err != nil {
 			return "", err
@@ -566,9 +583,13 @@ func (c *Client) transfer(ctx context.Context, client *httpClient, source videoS
 		parts[i] = strconv.Itoa(i+1) + ":" + crc
 	}
 	finishURL := "https://" + uploadHost + "/" + storeURI + "?uploadID=" + uploadID + "&phase=finish&uploadmode=part"
-	if _, err := c.request(ctx, bare, "POST", finishURL, "finish upload", tiktokRequest{
-		headers: map[string]string{"authorization": storeAuth, "content-type": "text/plain;charset=UTF-8"},
-		body:    []byte(strings.Join(parts, ",")), hasBody: true,
+	finishRetryable := func(e *UploadError) bool { return e.Status == 0 || e.Status == 499 }
+	if err := c.retrying(ctx, finishAttempts, finishRetryable, func() error {
+		_, err := c.request(ctx, bare, "POST", finishURL, "finish upload", tiktokRequest{
+			headers: map[string]string{"authorization": storeAuth, "content-type": "text/plain;charset=UTF-8"},
+			body:    []byte(strings.Join(parts, ",")), hasBody: true,
+		})
+		return err
 	}); err != nil {
 		return "", err
 	}
@@ -777,4 +798,21 @@ func UploadVideo(ctx context.Context, account, video, caption string, opts *Uplo
 		return nil, err
 	}
 	return client.Upload(ctx, video, caption, opts)
+}
+
+// retrying calls send until it succeeds, retrying UploadErrors accepted by retryIf.
+func (c *Client) retrying(ctx context.Context, attempts int, retryIf func(*UploadError) bool, send func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := send()
+		var ue *UploadError
+		if err == nil || attempt >= attempts || !errors.As(err, &ue) || !retryIf(ue) {
+			return err
+		}
+		logWarn("%v; retrying in %s (%d/%d)", err, c.retryDelay, attempt, attempts-1)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(c.retryDelay):
+		}
+	}
 }

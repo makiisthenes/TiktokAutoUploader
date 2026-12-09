@@ -28,6 +28,12 @@ export const MAX_SCHEDULE_MS = 30 * DAY;
 // TikTok gives some accounts 30 days to schedule and others only 10, depending on account and region.
 const SHORT_SCHEDULE_WINDOW_MS = 10 * DAY;
 export const CHUNK_SIZE = 5 * 1024 * 1024;
+// Transient failures while moving bytes to storage are retried; nothing is published yet.
+export const RETRY_DELAY_MS = 10_000;
+export const PART_ATTEMPTS = 3;
+// For large files the storage host answers the first "finish" with HTTP 499 after ~15 s
+// while it keeps merging the parts; asking again a few seconds later succeeds.
+export const FINISH_ATTEMPTS = 6;
 const DEFAULT_DATACENTER = "useast2a";
 const AID = 1988;
 const TT = "https://www.tiktok.com";
@@ -77,6 +83,8 @@ export interface ClientOptions {
   signer?: SignerLike;
   /** Bytes per upload request. Default 5 MiB. */
   chunkSize?: number;
+  /** Wait between retries of a failed storage request. Default 10 s. */
+  retryDelayMs?: number;
 }
 
 interface VideoSource {
@@ -203,8 +211,9 @@ export class Client {
   readonly timeoutMs: number;
   readonly #signer: SignerLike | null;
   readonly #chunkSize: number;
+  readonly #retryDelayMs: number;
 
-  constructor(account: Account, { proxy = true, timeoutMs = 60_000, signer, chunkSize = CHUNK_SIZE }: ClientOptions = {}) {
+  constructor(account: Account, { proxy = true, timeoutMs = 60_000, signer, chunkSize = CHUNK_SIZE, retryDelayMs = RETRY_DELAY_MS }: ClientOptions = {}) {
     if (!account.hasSession) {
       throw new NotLoggedInError(`account '${account.name}' has no TikTok session. Log in first: login("${account.name}")`);
     }
@@ -214,6 +223,7 @@ export class Client {
     this.timeoutMs = timeoutMs;
     this.#signer = signer ?? null;
     this.#chunkSize = chunkSize;
+    this.#retryDelayMs = retryDelayMs;
   }
 
   /** A client for a saved account (uses its saved proxy unless `proxy` says otherwise). */
@@ -396,17 +406,21 @@ export class Client {
       part++;
       const crc = crc32(chunk).toString(16).padStart(8, "0");
       crcs.push(crc);
-      await this.#request(http, "POST", `https://${uploadHost}/${storeUri}?partNumber=${part}&uploadID=${uploadId}&phase=transfer`, `upload part ${part}`, {
-        headers: {
-          authorization: storeAuth as string,
-          "content-type": "application/octet-stream",
-          "content-disposition": 'attachment; filename="undefined"',
-          "content-crc32": crc,
-        },
-        body: chunk,
-        // A total (not idle) timeout, so leave room for slow proxies.
-        timeoutMs: Math.max(this.timeoutMs, 300_000),
-      });
+      await this.#retrying(
+        () => this.#request(http, "POST", `https://${uploadHost}/${storeUri}?partNumber=${part}&uploadID=${uploadId}&phase=transfer`, `upload part ${part}`, {
+          headers: {
+            authorization: storeAuth as string,
+            "content-type": "application/octet-stream",
+            "content-disposition": 'attachment; filename="undefined"',
+            "content-crc32": crc,
+          },
+          body: chunk,
+          // A total (not idle) timeout, so leave room for slow proxies.
+          timeoutMs: Math.max(this.timeoutMs, 300_000),
+        }),
+        PART_ATTEMPTS,
+        (error) => error.status === null,
+      );
       log.debug(`uploaded part ${part} (${chunk.byteLength} bytes)`);
     }
     if (!crcs.length) throw new ValidationError(`video is empty: ${source.name}`);
@@ -415,10 +429,14 @@ export class Client {
     // cookies, like the web client does.
     const bare = new HttpClient({ proxy: this.proxy, timeoutMs: this.timeoutMs, headers: { "user-agent": this.userAgent } });
     try {
-      await this.#request(bare, "POST", `https://${uploadHost}/${storeUri}?uploadID=${uploadId}&phase=finish&uploadmode=part`, "finish upload", {
-        headers: { authorization: storeAuth as string, "content-type": "text/plain;charset=UTF-8" },
-        body: crcs.map((c, i) => `${i + 1}:${c}`).join(","),
-      });
+      await this.#retrying(
+        () => this.#request(bare, "POST", `https://${uploadHost}/${storeUri}?uploadID=${uploadId}&phase=finish&uploadmode=part`, "finish upload", {
+          headers: { authorization: storeAuth as string, "content-type": "text/plain;charset=UTF-8" },
+          body: crcs.map((c, i) => `${i + 1}:${c}`).join(","),
+        }),
+        FINISH_ATTEMPTS,
+        (error) => error.status === null || error.status === 499,
+      );
     } finally {
       await bare.close();
     }
@@ -429,6 +447,19 @@ export class Client {
     });
     await this.#request(http, "HEAD", TT, "tiktok.com", { expectOk: false, headers: { "user-agent": this.userAgent } });
     return videoId as string;
+  }
+
+  /** Call `send` until it succeeds, retrying UploadErrors accepted by `retryIf`. */
+  async #retrying<T>(send: () => Promise<T>, attempts: number, retryIf: (error: UploadError) => boolean): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await send();
+      } catch (error) {
+        if (!(error instanceof UploadError) || attempt >= attempts || !retryIf(error)) throw error;
+        log.warn(`${error.message}; retrying in ${Math.round(this.#retryDelayMs / 1000)} s (${attempt}/${attempts - 1})`);
+        await new Promise<void>((resolve) => setTimeout(resolve, this.#retryDelayMs));
+      }
+    }
   }
 
   async #publish(http: HttpClient, payload: Json): Promise<Json> {

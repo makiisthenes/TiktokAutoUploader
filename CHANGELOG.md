@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Fixed
+- Videos of about 500 MB and more failed with `finish upload: HTTP 499`. For large files TikTok's
+  storage answers the first request that completes the upload with 499 after about 15 seconds,
+  while it keeps joining the parts; asking again a few seconds later succeeds. That request is
+  now retried up to 6 times, 10 seconds apart. A network error while sending a part (a DNS
+  failure, for example) is retried too, up to 3 times; an HTTP error on a part still fails at
+  once. Nothing is published before these steps, so retrying can't post a video twice. The npm
+  package (`retryDelayMs` option) and the Go module (`RetryDelay` option) do the same.
 - A proxy written as `http://host:port:user:pass` (the provider export format with a scheme added,
   which isn't valid) was rejected with an error message that showed the password. The message no
   longer quotes the port text. The npm package had the same problem.
