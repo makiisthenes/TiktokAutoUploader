@@ -133,6 +133,26 @@ def _cookie(jar, name):
 
 
 @responses.activate
+def test_expired_saved_publish_tokens_are_not_reused(saved_account, video_file):
+    saved_account.cookies.extend([
+        {"name": "msToken", "value": "EXPIRED-MS", "domain": ".tiktok.com", "path": "/",
+         "expires": time.time() - 60},
+        {"name": "s_v_web_id", "value": "expired-fp", "domain": ".tiktok.com", "path": "/",
+         "expires": time.time() - 60},
+    ])
+    signer = FakeSigner()
+    client = Client(saved_account, signer=signer)
+    mock_tiktok(responses, set_ms_token=False)
+
+    client.upload(video_file, "expired tokens")
+
+    assert "msToken=&" in signer.urls[0]
+    assert f"verifyFp={uploader_mod.VERIFY_FP}" in signer.urls[0]
+    assert "EXPIRED-MS" not in publish_call(responses).request.url
+    assert "expired-fp" not in publish_call(responses).request.url
+
+
+@responses.activate
 def test_defaults_are_public_without_ai_label(client, video_file):
     mock_tiktok(responses)
     client.upload(video_file, "plain caption")

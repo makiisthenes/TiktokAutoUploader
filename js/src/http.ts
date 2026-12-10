@@ -82,10 +82,12 @@ export class CookieJar {
     this.#put({ name, value, domain: domain.replace(/^\./, "").toLowerCase(), hostOnly, path, secure, expires });
   }
 
-  /** The value of the most recently set cookie called `name`. */
-  get(name: string): string | undefined {
+  /** The value of the most recently set applicable cookie called `name`. */
+  get(name: string, url?: URL): string | undefined {
     const now = Date.now();
-    return this.#cookies.findLast((c) => c.name === name && !expired(c, now))?.value;
+    return this.#cookies.findLast((c) => c.name === name && !expired(c, now)
+      && (!url || (domainMatches(url.hostname.toLowerCase(), c) && pathMatches(url.pathname, c.path)
+        && (!c.secure || url.protocol === "https:"))))?.value;
   }
 
   all(): StoredCookie[] {

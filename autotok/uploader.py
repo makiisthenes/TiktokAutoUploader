@@ -117,15 +117,16 @@ def _json(r: requests.Response, what: str) -> dict:
                           status=r.status_code, body=r.text[:500]) from None
 
 
-def _cookie_value(jar: requests.cookies.RequestsCookieJar, name: str) -> str | None:
-    """Get one cookie without raising when multiple domains use the same name."""
-    matches = [c for c in jar if c.name == name and c.value]
-    if not matches:
-        return None
-    # Prefer the host used by the publish endpoint, then its parent domain.
-    matches.sort(key=lambda c: (c.domain not in ("www.tiktok.com", ".www.tiktok.com"),
-                                c.domain not in (".tiktok.com", "tiktok.com")))
-    return str(matches[0].value)
+def _cookie_value(jar: requests.cookies.RequestsCookieJar, name: str,
+                  url: str = "https://www.tiktok.com/") -> str | None:
+    """Get a currently applicable cookie without duplicate-domain errors."""
+    prepared = requests.Request("GET", url).prepare()
+    header = requests.cookies.get_cookie_header(jar, prepared) or ""
+    for item in header.split(";"):
+        key, separator, value = item.strip().partition("=")
+        if separator and key == name and value:
+            return value
+    return None
 
 
 class Client:
@@ -419,10 +420,8 @@ class Client:
         }
 
     def _publish(self, session: requests.Session, payload: dict) -> dict:
-        ms_token = (_cookie_value(session.cookies, "msToken")
-                    or self.account.cookie("msToken") or "")
-        verify_fp = (_cookie_value(session.cookies, "s_v_web_id")
-                     or self.account.cookie("s_v_web_id") or VERIFY_FP)
+        ms_token = _cookie_value(session.cookies, "msToken") or ""
+        verify_fp = _cookie_value(session.cookies, "s_v_web_id") or VERIFY_FP
         base = "https://www.tiktok.com/api/v1/web/project/post/"
         unsigned_params = [
             ("app_name", "tiktok_web"),

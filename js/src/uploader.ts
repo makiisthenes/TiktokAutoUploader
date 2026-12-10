@@ -445,8 +445,9 @@ export class Client {
   }
 
   async #publish(http: HttpClient, payload: Json): Promise<Json> {
-    const msToken = http.jar?.get("msToken") ?? this.account.cookie("msToken") ?? "";
-    const verifyFp = http.jar?.get("s_v_web_id") ?? this.account.cookie("s_v_web_id") ?? VERIFY_FP;
+    const publishUrl = new URL(`${TT}/tiktok/web/project/post/v1/`);
+    const msToken = http.jar?.get("msToken", publishUrl) ?? "";
+    const verifyFp = http.jar?.get("s_v_web_id", publishUrl) ?? VERIFY_FP;
     const params = new URLSearchParams({
       app_name: "tiktok_web",
       channel: "tiktok_web",

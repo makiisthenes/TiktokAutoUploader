@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -182,6 +183,32 @@ func TestSavedTokensSurviveWhenCreateDoesNotRefreshThem(t *testing.T) {
 	}
 	if !strings.Contains(c.header.Get("Cookie"), "ttwid=SAVED-TTWID") {
 		t.Errorf("cookie: %q", c.header.Get("Cookie"))
+	}
+}
+
+func TestExpiredTokensAndSecureAttributesArePreserved(t *testing.T) {
+	client, signer, video, acct := setupClient(t)
+	acct.Cookies = append(acct.Cookies,
+		Cookie{Name: "msToken", Value: "EXPIRED-MS", Domain: ".tiktok.com", Path: "/",
+			Extra: map[string]json.RawMessage{"expires": json.RawMessage(`1`)}},
+		Cookie{Name: "s_v_web_id", Value: "expired-fp", Domain: ".tiktok.com", Path: "/",
+			Extra: map[string]json.RawMessage{"expires": json.RawMessage(`1`)}},
+		Cookie{Name: "secure-test", Value: "SECRET", Domain: ".tiktok.com", Path: "/",
+			Extra: map[string]json.RawMessage{"secure": json.RawMessage(`true`)}},
+	)
+	httpURL, _ := url.Parse("http://www.tiktok.com/")
+	httpsURL, _ := url.Parse("https://www.tiktok.com/")
+	jar := client.session().jar
+	if strings.Contains(jar.header(httpURL), "secure-test=") || !strings.Contains(jar.header(httpsURL), "secure-test=SECRET") {
+		t.Errorf("secure cookie transport was not preserved: http=%q https=%q", jar.header(httpURL), jar.header(httpsURL))
+	}
+	fakeTikTok(t, tiktokReplies{noMsToken: true})
+	if _, err := client.Upload(context.Background(), video, "expired tokens", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(signer.urls[0], "msToken=&") || !strings.Contains(signer.urls[0], "verifyFp="+VerifyFp) ||
+		strings.Contains(signer.urls[0], "EXPIRED-MS") || strings.Contains(signer.urls[0], "expired-fp") {
+		t.Errorf("signed URL: %s", signer.urls[0])
 	}
 }
 

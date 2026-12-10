@@ -276,7 +276,7 @@ func (c *Client) session() *httpClient {
 		if cookie.Name == "" || (host != "tiktok.com" && !strings.HasSuffix(host, ".tiktok.com")) {
 			continue
 		}
-		jar.set(cookie.Name, cookie.Value, domain, cookie.Path)
+		jar.setSaved(cookie, domain)
 	}
 	if jar.get(SessionCookie) == "" {
 		jar.set(SessionCookie, c.Account.SessionID(), "", "")
@@ -633,13 +633,7 @@ func formEncode(pairs [][2]string) string {
 
 func (c *Client) publish(ctx context.Context, client *httpClient, payload *postPayload) (map[string]any, error) {
 	msToken := client.jar.get("msToken")
-	if msToken == "" {
-		msToken = c.Account.Cookie("msToken")
-	}
 	verifyFp := client.jar.get("s_v_web_id")
-	if verifyFp == "" {
-		verifyFp = c.Account.Cookie("s_v_web_id")
-	}
 	if verifyFp == "" {
 		verifyFp = VerifyFp
 	}

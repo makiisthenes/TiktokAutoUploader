@@ -157,6 +157,21 @@ test("saved tokens survive when create does not refresh them", async () => {
   assert.match(call.headers.cookie!, /ttwid=SAVED-TTWID/);
 });
 
+test("expired saved publish tokens are not reused", async () => {
+  const expired = Date.now() / 1000 - 60;
+  account.cookies.push(
+    { name: "msToken", value: "EXPIRED-MS", domain: ".tiktok.com", path: "/", expires: expired },
+    { name: "s_v_web_id", value: "expired-fp", domain: ".tiktok.com", path: "/", expires: expired },
+  );
+  client = new Client(account, { signer });
+  mockTikTok(network.agent, network.calls, { setMsToken: false });
+  await client.upload(video, "expired tokens");
+  const { call } = publishCall(network.calls);
+  assert.ok(signer.urls[0]!.includes("msToken=&"));
+  assert.ok(signer.urls[0]!.includes(`verifyFp=${VERIFY_FP}`));
+  assert.ok(!call.url.includes("EXPIRED-MS") && !call.url.includes("expired-fp"));
+});
+
 test("TikTok requests carry the session cookies; storage requests are signed", async () => {
   mockTikTok(network.agent, network.calls);
   await client.upload(video, "x");
