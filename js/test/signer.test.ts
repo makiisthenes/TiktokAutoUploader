@@ -32,6 +32,13 @@ test("signatures have TikTok's format", async (t) => {
   assert.ok(sig.signedUrl.endsWith(`&X-Bogus=${sig.xBogus}`));
 });
 
+test("a supplied fingerprint is signed without duplication", async (t) => {
+  if (skip) return t.skip(skip);
+  const sig = await signer.sign(`${URL_}&verifyFp=verify_account`);
+  assert.equal(sig.verifyFp, "verify_account");
+  assert.equal(sig.signedUrl.match(/verifyFp=/g)?.length, 1);
+});
+
 test("a signer is reusable", async (t) => {
   if (skip) return t.skip(skip);
   const a = await signer.sign(URL_);

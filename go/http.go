@@ -100,6 +100,32 @@ func (j *cookieJar) set(name, value, domain, path string) {
 	})
 }
 
+func (j *cookieJar) setSaved(cookie Cookie, domain string) {
+	if domain == "" {
+		domain = ".tiktok.com"
+	}
+	path := cookie.Path
+	if path == "" {
+		path = "/"
+	}
+	var secure bool
+	if raw := cookie.Extra["secure"]; raw != nil {
+		_ = json.Unmarshal(raw, &secure)
+	}
+	var expires time.Time
+	if raw := cookie.Extra["expires"]; raw != nil {
+		var seconds float64
+		if json.Unmarshal(raw, &seconds) == nil && seconds > 0 {
+			expires = time.UnixMilli(int64(seconds * 1000))
+		}
+	}
+	j.put(storedCookie{
+		name: cookie.Name, value: cookie.Value, path: path,
+		domain:   strings.ToLower(strings.TrimPrefix(domain, ".")),
+		hostOnly: !strings.HasPrefix(domain, "."), secure: secure, expires: expires,
+	})
+}
+
 // get returns the value of the most recently set cookie called name.
 func (j *cookieJar) get(name string) string {
 	j.mu.Lock()

@@ -367,6 +367,13 @@ func TestSignerInARealBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkSignature(t, sig)
+	supplied, err := s.Sign(ctx, signURL+"&verifyFp=verify_account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if supplied.VerifyFp != "verify_account" || strings.Count(supplied.SignedURL, "verifyFp=") != 1 {
+		t.Errorf("supplied fingerprint: %+v", supplied)
+	}
 	// Reusable, and restartable after Close.
 	if _, err := s.Sign(ctx, signURL+"x"); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Fixed
+- Uploads no longer intermittently fail with TikTok `status_code=5` when the create-project response
+  does not refresh `msToken`. The uploader now restores the saved TikTok browser cookies and sends
+  the exact fingerprinted query used to calculate the publish request signatures.
 - A proxy written as `http://host:port:user:pass` (the provider export format with a scheme added,
   which isn't valid) was rejected with an error message that showed the password. The message no
   longer quotes the port text. The npm package had the same problem.

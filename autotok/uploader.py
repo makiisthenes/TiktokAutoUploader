@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Union
+from urllib.parse import urlencode, urlsplit
 
 import requests
 from requests_auth_aws_sigv4 import AWSSigV4
@@ -29,7 +30,7 @@ from .errors import (
     ValidationError,
 )
 from .proxy import Proxy, parse_proxy, proxied_session
-from .signer import Signer
+from .signer import VERIFY_FP, Signer
 
 log = logging.getLogger("autotok")
 
@@ -116,6 +117,18 @@ def _json(r: requests.Response, what: str) -> dict:
                           status=r.status_code, body=r.text[:500]) from None
 
 
+def _cookie_value(jar: requests.cookies.RequestsCookieJar, name: str,
+                  url: str = "https://www.tiktok.com/") -> str | None:
+    """Get a currently applicable cookie without duplicate-domain errors."""
+    prepared = requests.Request("GET", url).prepare()
+    header = requests.cookies.get_cookie_header(jar, prepared) or ""
+    for item in header.split(";"):
+        key, separator, value = item.strip().partition("=")
+        if separator and key == name and value:
+            return value
+    return None
+
+
 class Client:
     """An authenticated TikTok uploader for one account.
 
@@ -156,13 +169,33 @@ class Client:
 
     def _session(self) -> requests.Session:
         s = proxied_session(self.proxy)
-        s.cookies.set("sessionid", self.account.session_id, domain=".tiktok.com")
+        # Keep the browser session intact. TikTok's publish validation uses more than
+        # sessionid: in particular msToken, s_v_web_id, ttwid and signed IDC cookies.
+        for saved in self.account.cookies:
+            name, value = saved.get("name"), saved.get("value")
+            domain = str(saved.get("domain") or ".tiktok.com")
+            cookie_host = domain.lstrip(".").lower()
+            if (not name or value is None
+                    or (cookie_host != "tiktok.com" and not cookie_host.endswith(".tiktok.com"))):
+                continue
+            kwargs = {
+                "domain": domain,
+                "path": str(saved.get("path") or "/"),
+                "secure": bool(saved.get("secure", True)),
+            }
+            expires = saved.get("expires")
+            if isinstance(expires, (int, float)) and expires > 0:
+                kwargs["expires"] = int(expires)
+            s.cookies.set(str(name), str(value), **kwargs)
+        if not _cookie_value(s.cookies, "sessionid"):
+            s.cookies.set("sessionid", self.account.session_id, domain=".tiktok.com")
         datacenter = self.account.datacenter
         if not datacenter:
             log.warning("No TikTok datacenter cookie saved for '%s'; assuming %s. "
                         "Log in again if uploads fail.", self.account.name, DEFAULT_DATACENTER)
             datacenter = DEFAULT_DATACENTER
-        s.cookies.set("tt-target-idc", datacenter, domain=".tiktok.com")
+        if not _cookie_value(s.cookies, "tt-target-idc"):
+            s.cookies.set("tt-target-idc", datacenter, domain=".tiktok.com")
         s.headers.update({"User-Agent": self.user_agent, "Accept": "application/json, text/plain, */*"})
         return s
 
@@ -387,33 +420,36 @@ class Client:
         }
 
     def _publish(self, session: requests.Session, payload: dict) -> dict:
-        ms_token = session.cookies.get("msToken") or ""
+        ms_token = _cookie_value(session.cookies, "msToken") or ""
+        verify_fp = _cookie_value(session.cookies, "s_v_web_id") or VERIFY_FP
         base = "https://www.tiktok.com/api/v1/web/project/post/"
-        query = f"app_name=tiktok_web&channel=tiktok_web&device_platform=web&aid={AID}&msToken={ms_token}"
+        unsigned_params = [
+            ("app_name", "tiktok_web"),
+            ("channel", "tiktok_web"),
+            ("device_platform", "web"),
+            ("aid", str(AID)),
+            ("msToken", ms_token),
+            ("verifyFp", verify_fp),
+        ]
+        to_sign = f"{base}?{urlencode(unsigned_params)}"
         if self._signer is not None:
-            sig = self._signer.sign(f"{base}?{query}")
+            sig = self._signer.sign(to_sign)
         else:
             with Signer(self.user_agent, proxy=self.proxy, timeout=self.timeout) as signer:
-                sig = signer.sign(f"{base}?{query}")
+                sig = signer.sign(to_sign)
 
-        params = {
-            "app_name": "tiktok_web",
-            "channel": "tiktok_web",
-            "device_platform": "web",
-            "aid": AID,
-            "msToken": ms_token,
-            "X-Bogus": sig.x_bogus,
-            "_signature": sig.signature,
-        }
+        # Send the exact query the signer covered. Rebuilding it used to omit verifyFp,
+        # which made X-Bogus describe a different query from the one TikTok received.
+        signed_query = urlsplit(sig.signed_url).query
         headers = {
             "content-type": "application/json",
             "user-agent": self.user_agent,
             "origin": "https://www.tiktok.com",
             "referer": "https://www.tiktok.com/",
         }
-        url = "https://www.tiktok.com/tiktok/web/project/post/v1/"
+        url = f"https://www.tiktok.com/tiktok/web/project/post/v1/?{signed_query}"
         try:
-            r = session.post(url, params=params, data=json.dumps(payload), headers=headers, timeout=self.timeout)
+            r = session.post(url, data=json.dumps(payload), headers=headers, timeout=self.timeout)
         except requests.RequestException as exc:
             raise PublishUncertainError(
                 f"publish request failed ({exc}); the video may or may not have been posted. "
