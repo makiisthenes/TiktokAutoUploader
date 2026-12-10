@@ -72,9 +72,14 @@ export class CookieJar {
   #cookies: StoredCookie[] = [];
 
   /** Set a cookie. A `domain` with a leading dot (the default, `.tiktok.com`) covers subdomains. */
-  set(name: string, value: string, { domain = ".tiktok.com", path = "/" }: { domain?: string; path?: string } = {}): void {
+  set(
+    name: string,
+    value: string,
+    { domain = ".tiktok.com", path = "/", secure = false, expires = null }:
+      { domain?: string; path?: string; secure?: boolean; expires?: number | null } = {},
+  ): void {
     const hostOnly = !domain.startsWith(".");
-    this.#put({ name, value, domain: domain.replace(/^\./, "").toLowerCase(), hostOnly, path, secure: false, expires: null });
+    this.#put({ name, value, domain: domain.replace(/^\./, "").toLowerCase(), hostOnly, path, secure, expires });
   }
 
   /** The value of the most recently set cookie called `name`. */

@@ -17,7 +17,7 @@ import { CookieJar, describe, HttpClient, NetworkError, type HttpResponse } from
 import { log } from "./log.ts";
 import { parseProxy, type Proxy } from "./proxy.ts";
 import { DEFAULT_USER_AGENT, expandUser, videosDir } from "./settings.ts";
-import { Signer, type Signature, type SignerLike } from "./signer.ts";
+import { Signer, VERIFY_FP, type Signature, type SignerLike } from "./signer.ts";
 import { signV4, type AwsCredentials } from "./sigv4.ts";
 
 export const MAX_CAPTION_LENGTH = 2200;
@@ -233,13 +233,26 @@ export class Client {
 
   #session(): HttpClient {
     const jar = new CookieJar();
-    jar.set("sessionid", this.account.sessionId!);
+    // Keep the browser session intact: publish validation also uses msToken,
+    // s_v_web_id, ttwid and signed datacenter cookies.
+    for (const cookie of this.account.cookies) {
+      const domain = cookie.domain || ".tiktok.com";
+      const host = domain.replace(/^\./, "").toLowerCase();
+      if (!cookie.name || (host !== "tiktok.com" && !host.endsWith(".tiktok.com"))) continue;
+      jar.set(cookie.name, String(cookie.value), {
+        domain,
+        path: cookie.path || "/",
+        secure: cookie.secure ?? true,
+        expires: typeof cookie.expires === "number" && cookie.expires > 0 ? cookie.expires * 1000 : null,
+      });
+    }
+    if (!jar.get("sessionid")) jar.set("sessionid", this.account.sessionId!);
     let datacenter = this.account.datacenter;
     if (!datacenter) {
       log.warn(`No TikTok datacenter cookie saved for '${this.account.name}'; assuming ${DEFAULT_DATACENTER}. Log in again if uploads fail.`);
       datacenter = DEFAULT_DATACENTER;
     }
-    jar.set("tt-target-idc", datacenter);
+    if (!jar.get("tt-target-idc")) jar.set("tt-target-idc", datacenter);
     return new HttpClient({
       proxy: this.proxy,
       jar,
@@ -432,9 +445,17 @@ export class Client {
   }
 
   async #publish(http: HttpClient, payload: Json): Promise<Json> {
-    const msToken = http.jar?.get("msToken") ?? "";
-    const query = `app_name=tiktok_web&channel=tiktok_web&device_platform=web&aid=${AID}&msToken=${msToken}`;
-    const toSign = `${TT}/api/v1/web/project/post/?${query}`;
+    const msToken = http.jar?.get("msToken") ?? this.account.cookie("msToken") ?? "";
+    const verifyFp = http.jar?.get("s_v_web_id") ?? this.account.cookie("s_v_web_id") ?? VERIFY_FP;
+    const params = new URLSearchParams({
+      app_name: "tiktok_web",
+      channel: "tiktok_web",
+      device_platform: "web",
+      aid: String(AID),
+      msToken,
+      verifyFp,
+    });
+    const toSign = `${TT}/api/v1/web/project/post/?${params}`;
     let sig: Signature;
     if (this.#signer) {
       sig = await this.#signer.sign(toSign);
@@ -447,18 +468,11 @@ export class Client {
       }
     }
 
-    const params = new URLSearchParams({
-      app_name: "tiktok_web",
-      channel: "tiktok_web",
-      device_platform: "web",
-      aid: String(AID),
-      msToken,
-      "X-Bogus": sig.xBogus,
-      _signature: sig.signature,
-    });
+    // Send the exact query used to calculate _signature and X-Bogus.
+    const signedQuery = new URL(sig.signedUrl).search.slice(1);
     let r: HttpResponse;
     try {
-      r = await http.request(`${TT}/tiktok/web/project/post/v1/?${params}`, {
+      r = await http.request(`${TT}/tiktok/web/project/post/v1/?${signedQuery}`, {
         method: "POST",
         headers: { "content-type": "application/json", "user-agent": this.userAgent, origin: TT, referer: `${TT}/` },
         body: JSON.stringify(payload),

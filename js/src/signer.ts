@@ -165,8 +165,12 @@ export class Signer implements SignerLike {
     let token: string;
     let bogus: string;
     let signed: string;
+    let verifyFp: string;
     try {
-      const urlFp = `${url}${new URL(url).search.length > 1 ? "&" : "?"}verifyFp=${VERIFY_FP}`;
+      const parsed = new URL(url);
+      verifyFp = parsed.searchParams.get("verifyFp") || VERIFY_FP;
+      if (!parsed.searchParams.has("verifyFp")) parsed.searchParams.append("verifyFp", verifyFp);
+      const urlFp = parsed.toString();
       token = await page.evaluate((u) => (globalThis as unknown as SigningWindow).byted_acrawler!.sign({ url: u }), urlFp);
       signed = `${urlFp}&_signature=${token}`;
       const query = await page.evaluate((u) => new URL(u).searchParams.toString(), signed);
@@ -178,7 +182,7 @@ export class Signer implements SignerLike {
       throw new SigningError(`signature generation failed: ${describe(error)}`, { cause: error });
     }
     if (!token || !bogus) throw new SigningError("signature generation returned an empty value");
-    return { signature: token, xBogus: bogus, verifyFp: VERIFY_FP, signedUrl: `${signed}&X-Bogus=${bogus}` };
+    return { signature: token, xBogus: bogus, verifyFp, signedUrl: `${signed}&X-Bogus=${bogus}` };
   }
 
   async close(): Promise<void> {

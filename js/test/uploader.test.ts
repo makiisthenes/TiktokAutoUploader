@@ -18,6 +18,7 @@ import {
   type SignerLike,
 } from "../src/index.ts";
 import { isolatedHome, mockNetwork, recordCall, writeVideo, type Call } from "./helpers.ts";
+import { VERIFY_FP } from "../src/signer.ts";
 
 const TT = "https://www.tiktok.com";
 const UPLOAD = "https://upload.example";
@@ -28,7 +29,7 @@ class FakeSigner implements SignerLike {
   urls: string[] = [];
   async sign(url: string): Promise<Signature> {
     this.urls.push(url);
-    return { signature: "_sig", xBogus: "XBOGUS", verifyFp: "fp", signedUrl: url };
+    return { signature: "_sig", xBogus: "XBOGUS", verifyFp: "fp", signedUrl: `${url}&_signature=_sig&X-Bogus=XBOGUS` };
   }
 }
 
@@ -54,7 +55,12 @@ afterEach(async () => {
 
 type Reply = { status?: number; json?: unknown; error?: Error };
 
-function mockTikTok(agent: MockAgent, calls: Call[], { publish = { json: { status_code: 0, status_msg: "" } } as Reply, applyStatus = 200, authJson = undefined as unknown } = {}) {
+function mockTikTok(agent: MockAgent, calls: Call[], {
+  publish = { json: { status_code: 0, status_msg: "" } } as Reply,
+  applyStatus = 200,
+  authJson = undefined as unknown,
+  setMsToken = true,
+} = {}) {
   const tt = agent.get(TT);
   const route = (method: string, prefix: string, reply: Reply & { headers?: Record<string, string>; body?: string }, origin = TT) => {
     const pool = origin === TT ? tt : agent.get(origin);
@@ -76,7 +82,7 @@ function mockTikTok(agent: MockAgent, calls: Call[], { publish = { json: { statu
   };
   route("POST", "/api/v1/web/project/create/", {
     json: { project: { project_id: "p1" } },
-    headers: { "set-cookie": "msToken=MS123; Domain=.tiktok.com; Path=/" },
+    ...(setMsToken ? { headers: { "set-cookie": "msToken=MS123; Domain=.tiktok.com; Path=/" } } : {}),
   });
   route("GET", "/api/v1/video/upload/auth/", {
     json: authJson ?? { video_token_v5: { access_key_id: "AK", secret_acess_key: "SK", session_token: "ST" } },
@@ -129,9 +135,26 @@ test("upload sends the requested settings", async () => {
   assert.deepEqual(info.text_extra.map((e: { type: number }) => e.type), [1, 0]);
   assert.equal(info.text_extra[1].user_id, "777");
   assert.ok(call.url.includes("msToken=MS123") && call.url.includes("X-Bogus=XBOGUS"), call.url);
+  assert.ok(call.url.includes(`verifyFp=${encodeURIComponent(VERIFY_FP)}`), call.url);
   assert.equal(call.headers["user-agent"], "UA/1.0");
   assert.ok(signer.urls[0]!.startsWith(`${TT}/api/v1/web/project/post/?`));
   assert.ok(signer.urls[0]!.includes("msToken=MS123"));
+});
+
+test("saved tokens survive when create does not refresh them", async () => {
+  account.cookies.push(
+    { name: "msToken", value: "SAVED-MS", domain: ".tiktok.com", path: "/" },
+    { name: "s_v_web_id", value: "verify_saved", domain: ".tiktok.com", path: "/" },
+    { name: "ttwid", value: "SAVED-TTWID", domain: ".tiktok.com", path: "/" },
+  );
+  client = new Client(account, { signer });
+  mockTikTok(network.agent, network.calls, { setMsToken: false });
+  await client.upload(video, "saved tokens");
+  const { call } = publishCall(network.calls);
+  const query = new URL(call.url).searchParams;
+  assert.equal(query.get("msToken"), "SAVED-MS");
+  assert.equal(query.get("verifyFp"), "verify_saved");
+  assert.match(call.headers.cookie!, /ttwid=SAVED-TTWID/);
 });
 
 test("TikTok requests carry the session cookies; storage requests are signed", async () => {

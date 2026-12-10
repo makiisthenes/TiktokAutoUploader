@@ -18,7 +18,7 @@ import logging
 import random
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .browsers import open_browser, sync_playwright
 from .errors import AutotokError, SigningError
@@ -129,8 +129,10 @@ class Signer:
             self.start()
         page = self._page
         try:
-            sep = "&" if urlsplit(url).query else "?"
-            url_fp = f"{url}{sep}verifyFp={VERIFY_FP}"
+            parts = urlsplit(url)
+            supplied_fp = parse_qs(parts.query).get("verifyFp")
+            verify_fp = supplied_fp[-1] if supplied_fp else VERIFY_FP
+            url_fp = url if supplied_fp else f"{url}{'&' if parts.query else '?'}verifyFp={verify_fp}"
             token = page.evaluate("u => window.byted_acrawler.sign({url: u})", url_fp)
             signed = f"{url_fp}&_signature={token}"
             query = page.evaluate("u => new URL(u).searchParams.toString()", signed)
@@ -139,7 +141,7 @@ class Signer:
             raise SigningError(f"signature generation failed: {exc}") from exc
         if not token or not bogus:
             raise SigningError("signature generation returned an empty value")
-        return Signature(signature=token, x_bogus=bogus, verify_fp=VERIFY_FP,
+        return Signature(signature=token, x_bogus=bogus, verify_fp=verify_fp,
                          signed_url=f"{signed}&X-Bogus={bogus}")
 
     def close(self) -> None:

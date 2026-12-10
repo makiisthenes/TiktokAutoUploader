@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"io"
 	"math/big"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -264,13 +265,30 @@ func jsonBody(r *httpResponse, what string) (map[string]any, error) {
 
 func (c *Client) session() *httpClient {
 	jar := &cookieJar{}
-	jar.set(SessionCookie, c.Account.SessionID(), "", "")
+	// Keep the browser session intact: publish validation also uses msToken,
+	// s_v_web_id, ttwid and signed datacenter cookies.
+	for _, cookie := range c.Account.Cookies {
+		domain := cookie.Domain
+		if domain == "" {
+			domain = ".tiktok.com"
+		}
+		host := strings.TrimPrefix(strings.ToLower(domain), ".")
+		if cookie.Name == "" || (host != "tiktok.com" && !strings.HasSuffix(host, ".tiktok.com")) {
+			continue
+		}
+		jar.set(cookie.Name, cookie.Value, domain, cookie.Path)
+	}
+	if jar.get(SessionCookie) == "" {
+		jar.set(SessionCookie, c.Account.SessionID(), "", "")
+	}
 	datacenter := c.Account.Datacenter()
 	if datacenter == "" {
 		logWarn("No TikTok datacenter cookie saved for '%s'; assuming %s. Log in again if uploads fail.", c.Account.Name, defaultDatacenter)
 		datacenter = defaultDatacenter
 	}
-	jar.set(DatacenterCookie, datacenter, "", "")
+	if jar.get(DatacenterCookie) == "" {
+		jar.set(DatacenterCookie, datacenter, "", "")
+	}
 	return newHTTPClient(httpClientOptions{
 		proxy:   c.Proxy,
 		jar:     jar,
@@ -615,8 +633,21 @@ func formEncode(pairs [][2]string) string {
 
 func (c *Client) publish(ctx context.Context, client *httpClient, payload *postPayload) (map[string]any, error) {
 	msToken := client.jar.get("msToken")
-	toSign := tiktokURL + "/api/v1/web/project/post/?app_name=tiktok_web&channel=tiktok_web&device_platform=web&aid=" +
-		tiktokAID + "&msToken=" + msToken
+	if msToken == "" {
+		msToken = c.Account.Cookie("msToken")
+	}
+	verifyFp := client.jar.get("s_v_web_id")
+	if verifyFp == "" {
+		verifyFp = c.Account.Cookie("s_v_web_id")
+	}
+	if verifyFp == "" {
+		verifyFp = VerifyFp
+	}
+	unsignedQuery := formEncode([][2]string{
+		{"app_name", "tiktok_web"}, {"channel", "tiktok_web"}, {"device_platform", "web"}, {"aid", tiktokAID},
+		{"msToken", msToken}, {"verifyFp", verifyFp},
+	})
+	toSign := tiktokURL + "/api/v1/web/project/post/?" + unsignedQuery
 	var sig Signature
 	var err error
 	if c.Signer != nil {
@@ -630,10 +661,12 @@ func (c *Client) publish(ctx context.Context, client *httpClient, payload *postP
 		return nil, err
 	}
 
-	query := formEncode([][2]string{
-		{"app_name", "tiktok_web"}, {"channel", "tiktok_web"}, {"device_platform", "web"}, {"aid", tiktokAID},
-		{"msToken", msToken}, {"X-Bogus", sig.XBogus}, {"_signature", sig.Signature},
-	})
+	// Send the exact query used to calculate _signature and X-Bogus.
+	signedURL, err := url.Parse(sig.SignedURL)
+	if err != nil {
+		return nil, newSigningError("invalid signed URL: "+err.Error(), err)
+	}
+	query := signedURL.RawQuery
 	body, err := marshalNoEscape(payload)
 	if err != nil {
 		return nil, err

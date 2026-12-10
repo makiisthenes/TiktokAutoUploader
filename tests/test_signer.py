@@ -39,6 +39,12 @@ def test_signatures_have_tiktok_format(offline_signer):
     assert sig.signed_url.endswith("&X-Bogus=" + sig.x_bogus)
 
 
+def test_signer_uses_supplied_fingerprint_without_duplicating_it(offline_signer):
+    sig = offline_signer.sign(URL + "&verifyFp=verify_account")
+    assert sig.verify_fp == "verify_account"
+    assert sig.signed_url.count("verifyFp=") == 1
+
+
 def test_signer_is_reusable(offline_signer):
     a = offline_signer.sign(URL)
     b = offline_signer.sign(URL + "x")

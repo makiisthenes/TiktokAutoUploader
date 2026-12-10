@@ -23,6 +23,7 @@ type tiktokReplies struct {
 	publishDrop   bool
 	applyStatus   int
 	authJSON      any
+	noMsToken     bool
 }
 
 func fakeTikTok(t *testing.T, o tiktokReplies) *fakeNet {
@@ -45,7 +46,9 @@ func fakeTikTok(t *testing.T, o tiktokReplies) *fakeNet {
 		case r.Host == "upload.example" && strings.HasPrefix(path, "/tos/abc"):
 			writeJSON(w, 200, map[string]any{})
 		case strings.HasPrefix(path, "/api/v1/web/project/create/"):
-			w.Header().Set("Set-Cookie", "msToken=MS123; Domain=.tiktok.com; Path=/")
+			if !o.noMsToken {
+				w.Header().Set("Set-Cookie", "msToken=MS123; Domain=.tiktok.com; Path=/")
+			}
 			writeJSON(w, 200, map[string]any{"project": map[string]any{"project_id": "p1"}})
 		case strings.HasPrefix(path, "/api/v1/video/upload/auth/"):
 			writeJSON(w, 200, o.authJSON)
@@ -144,7 +147,7 @@ func TestUploadSendsTheRequestedSettings(t *testing.T) {
 	if !strings.Contains(c.url, "msToken=MS123") || !strings.Contains(c.url, "X-Bogus=XBOGUS") {
 		t.Errorf("publish URL: %s", c.url)
 	}
-	if !strings.Contains(c.url, "?app_name=tiktok_web&channel=tiktok_web&device_platform=web&aid=1988&msToken=MS123&X-Bogus=XBOGUS&_signature=_sig") {
+	if !strings.Contains(c.url, "?app_name=tiktok_web&channel=tiktok_web&device_platform=web&aid=1988&msToken=MS123&verifyFp="+VerifyFp+"&_signature=_sig&X-Bogus=XBOGUS") {
 		t.Errorf("publish query order: %s", c.url)
 	}
 	if c.header.Get("User-Agent") != "UA/1.0" {
@@ -156,6 +159,29 @@ func TestUploadSendsTheRequestedSettings(t *testing.T) {
 	// The markup reaches TikTok as written, not as < escapes.
 	if !strings.Contains(string(c.body), `<h id=\"0\">#fyp</h>`) {
 		t.Errorf("body: %s", c.body)
+	}
+}
+
+func TestSavedTokensSurviveWhenCreateDoesNotRefreshThem(t *testing.T) {
+	client, signer, video, acct := setupClient(t)
+	acct.Cookies = append(acct.Cookies,
+		Cookie{Name: "msToken", Value: "SAVED-MS", Domain: ".tiktok.com", Path: "/"},
+		Cookie{Name: "s_v_web_id", Value: "verify_saved", Domain: ".tiktok.com", Path: "/"},
+		Cookie{Name: "ttwid", Value: "SAVED-TTWID", Domain: ".tiktok.com", Path: "/"},
+	)
+	f := fakeTikTok(t, tiktokReplies{noMsToken: true})
+	if _, err := client.Upload(context.Background(), video, "saved tokens", nil); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := publishBody(t, f)
+	if !strings.Contains(c.url, "msToken=SAVED-MS") || !strings.Contains(c.url, "verifyFp=verify_saved") {
+		t.Errorf("publish URL: %s", c.url)
+	}
+	if !strings.Contains(signer.urls[0], "msToken=SAVED-MS") || !strings.Contains(signer.urls[0], "verifyFp=verify_saved") {
+		t.Errorf("signed URL: %s", signer.urls[0])
+	}
+	if !strings.Contains(c.header.Get("Cookie"), "ttwid=SAVED-TTWID") {
+		t.Errorf("cookie: %q", c.header.Get("Cookie"))
 	}
 }
 

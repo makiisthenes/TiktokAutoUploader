@@ -1,6 +1,7 @@
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
@@ -28,13 +29,14 @@ class FakeSigner:
 
     def sign(self, url):
         self.urls.append(url)
-        return Signature(signature="_sig", x_bogus="XBOGUS", verify_fp="fp", signed_url=url)
+        signed = f"{url}&_signature=_sig&X-Bogus=XBOGUS"
+        return Signature(signature="_sig", x_bogus="XBOGUS", verify_fp="fp", signed_url=signed)
 
 
-def mock_tiktok(rsps, *, publish=None, apply_status=200, auth_json=None):
+def mock_tiktok(rsps, *, publish=None, apply_status=200, auth_json=None, set_ms_token=True):
+    headers = {"Set-Cookie": "msToken=MS123; Domain=.tiktok.com; Path=/"} if set_ms_token else {}
     rsps.add(responses.POST, f"{TT}/api/v1/web/project/create/",
-             json={"project": {"project_id": "p1"}},
-             headers={"Set-Cookie": "msToken=MS123; Domain=.tiktok.com; Path=/"})
+             json={"project": {"project_id": "p1"}}, headers=headers)
     rsps.add(responses.GET, f"{TT}/api/v1/video/upload/auth/",
              json=auth_json if auth_json is not None else {"video_token_v5": {
                  "access_key_id": "AK", "secret_acess_key": "SK", "session_token": "ST"}})
@@ -82,9 +84,52 @@ def test_upload_sends_requested_settings(client, video_file):
     assert info["text"] == "Hello #fyp @bob"
     assert info["markup_text"] == 'Hello <h id="0">#fyp</h> <m id="1">@bob</m>'
     assert [e["type"] for e in info["text_extra"]] == [1, 0]
-    assert "msToken=MS123" in call.request.url and "X-Bogus=XBOGUS" in call.request.url
+    sent_query = parse_qs(urlsplit(call.request.url).query)
+    signed_query = parse_qs(urlsplit(client._signer.urls[0] + "&_signature=_sig&X-Bogus=XBOGUS").query)
+    assert sent_query == signed_query
+    assert sent_query["msToken"] == ["MS123"]
+    assert sent_query["verifyFp"] == [uploader_mod.VERIFY_FP]
     assert call.request.headers["user-agent"] == "UA/1.0"
     assert client._signer.urls[0].startswith(f"{TT}/api/v1/web/project/post/?")
+
+
+@responses.activate
+def test_saved_tokens_survive_when_create_does_not_refresh_them(saved_account, video_file):
+    saved_account.cookies.extend([
+        {"name": "msToken", "value": "SAVED-MS", "domain": ".tiktok.com", "path": "/"},
+        {"name": "s_v_web_id", "value": "verify_saved", "domain": ".tiktok.com", "path": "/"},
+        {"name": "ttwid", "value": "SAVED-TTWID", "domain": ".tiktok.com", "path": "/"},
+    ])
+    signer = FakeSigner()
+    client = Client(saved_account, signer=signer)
+    mock_tiktok(responses, set_ms_token=False)
+
+    client.upload(video_file, "saved tokens")
+
+    query = parse_qs(urlsplit(publish_call(responses).request.url).query)
+    assert query["msToken"] == ["SAVED-MS"]
+    assert query["verifyFp"] == ["verify_saved"]
+    assert "msToken=SAVED-MS" in signer.urls[0]
+    assert "verifyFp=verify_saved" in signer.urls[0]
+    cookie_header = publish_call(responses).request.headers["Cookie"]
+    assert "ttwid=SAVED-TTWID" in cookie_header
+
+
+def test_session_restores_tiktok_cookies_but_not_other_domains(saved_account):
+    saved_account.cookies.extend([
+        {"name": "ttwid", "value": "TW", "domain": ".tiktok.com", "path": "/", "secure": True},
+        {"name": "unrelated", "value": "NO", "domain": ".example.com", "path": "/"},
+        {"name": "lookalike", "value": "NO", "domain": ".nottiktok.com", "path": "/"},
+    ])
+    client = Client(saved_account, signer=FakeSigner())
+    with client._session() as session:
+        assert _cookie(session.cookies, "ttwid") == "TW"
+        assert _cookie(session.cookies, "unrelated") is None
+        assert _cookie(session.cookies, "lookalike") is None
+
+
+def _cookie(jar, name):
+    return next((c.value for c in jar if c.name == name), None)
 
 
 @responses.activate

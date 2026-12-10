@@ -345,11 +345,16 @@ func (s *Signer) Sign(ctx context.Context, rawURL string) (Signature, error) {
 	if err != nil {
 		return Signature{}, newValidationError(fmt.Sprintf("invalid URL to sign: %v", err))
 	}
-	sep := "?"
-	if u.RawQuery != "" {
-		sep = "&"
+	verifyFp := u.Query().Get("verifyFp")
+	urlFp := rawURL
+	if verifyFp == "" {
+		verifyFp = VerifyFp
+		sep := "?"
+		if u.RawQuery != "" {
+			sep = "&"
+		}
+		urlFp += sep + "verifyFp=" + verifyFp
 	}
-	urlFp := rawURL + sep + "verifyFp=" + VerifyFp
 	cctx, cancel := withCaller(s.page, ctx)
 	defer cancel()
 	js := func(v string) string {
@@ -372,7 +377,7 @@ func (s *Signer) Sign(ctx context.Context, rawURL string) (Signature, error) {
 	if token == "" || bogus == "" {
 		return Signature{}, newSigningError("signature generation returned an empty value", nil)
 	}
-	return Signature{Signature: token, XBogus: bogus, VerifyFp: VerifyFp, SignedURL: signed + "&X-Bogus=" + bogus}, nil
+	return Signature{Signature: token, XBogus: bogus, VerifyFp: verifyFp, SignedURL: signed + "&X-Bogus=" + bogus}, nil
 }
 
 // Close stops the browser. The signer can be started again.

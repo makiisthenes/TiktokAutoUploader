@@ -112,5 +112,5 @@ func (s *stubSigner) Sign(_ context.Context, url string) (Signature, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.urls = append(s.urls, url)
-	return Signature{Signature: "_sig", XBogus: "XBOGUS", VerifyFp: "fp", SignedURL: url}, nil
+	return Signature{Signature: "_sig", XBogus: "XBOGUS", VerifyFp: "fp", SignedURL: url + "&_signature=_sig&X-Bogus=XBOGUS"}, nil
 }
