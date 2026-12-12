@@ -35,8 +35,8 @@ def read_state() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def update_state(**values) -> None:
-    """Merge ``values`` into the state file. Silently does nothing if it can't write."""
+def update_state(**values) -> bool:
+    """Merge ``values`` into the state file. Returns False, without raising, if it can't write."""
     data = read_state()
     data.update(values)
     path = state_path()
@@ -55,7 +55,8 @@ def update_state(**values) -> None:
                 pass
             raise
     except OSError:
-        pass  # worst case the sponsor screen shows again next run
+        return False  # worst case the sponsor screen shows again next run
+    return True
 
 
 def seen_sponsor(key: str) -> bool:
@@ -63,16 +64,16 @@ def seen_sponsor(key: str) -> bool:
     return isinstance(seen, dict) and key in seen
 
 
-def mark_sponsor_seen(key: str) -> None:
+def mark_sponsor_seen(key: str) -> bool:
     seen = read_state().get("sponsor_seen")
     seen = dict(seen) if isinstance(seen, dict) else {}
     seen[key] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    update_state(sponsor_seen=seen)
+    return update_state(sponsor_seen=seen)
 
 
 def sponsors_disabled_locally() -> bool:
     return read_state().get("sponsors") is False
 
 
-def disable_sponsors_locally() -> None:
-    update_state(sponsors=False)
+def disable_sponsors_locally() -> bool:
+    return update_state(sponsors=False)

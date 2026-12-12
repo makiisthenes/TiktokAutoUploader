@@ -354,3 +354,11 @@ def test_sponsored_step_hidden_when_quiet(wizard, sponsored):
     assert SPONSOR_LINE not in ui.text
     assert ui.menus[0][0] == "Proxy for this account:"
     assert not state_path().exists()
+
+
+def test_opt_out_that_cannot_be_saved_says_so(wizard, sponsored, monkeypatch):
+    monkeypatch.setattr("autotok.state.update_state", lambda **values: False)
+    ui = ScriptedUI("bob", "Don't show", "No proxy", "Later")
+    assert run_setup(AccountStore(), ui) == 0
+    assert "Sponsor screens are off" not in ui.text
+    assert "Couldn't save that" in ui.text and "AUTOTOK_NO_SPONSOR=1" in ui.text

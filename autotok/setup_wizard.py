@@ -223,9 +223,12 @@ def _sponsor_screen(ui: UI, provider: ProxyProvider) -> str:
     picked = ui.choose(f"{provider.name}?", options, default="skip")
     state.mark_sponsor_seen(provider.key)
     if picked == "off":
-        state.disable_sponsors_locally()
-        ui.say("Sponsor screens are off for this machine. To turn them back on, remove")
-        ui.say(f'"sponsors": false from {state.state_path()}.')
+        if state.disable_sponsors_locally():
+            ui.say("Sponsor screens are off for this machine. To turn them back on, remove")
+            ui.say(f'"sponsors": false from {state.state_path()}.')
+        else:
+            ui.say(f"Couldn't save that to {state.state_path()}. To turn sponsor screens off,")
+            ui.say("set AUTOTOK_NO_SPONSOR=1 in your environment or .env file.")
     return picked
 
 
