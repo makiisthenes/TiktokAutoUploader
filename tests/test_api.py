@@ -74,6 +74,23 @@ def test_proxy_providers_endpoint(client, monkeypatch):
     data = client.get("/api/proxy/providers").json()
     assert [p["key"] for p in data] == ["acme", "other"]
     assert data[0]["steps"] == ["Sign up."] and data[0]["proxy_format"] == "host:port:user:pass"
+    assert data[1]["paid_placement"] is False and data[1]["offer"] == "" and data[1]["blurb"] == []
+
+
+def test_proxy_providers_endpoint_carries_the_sponsor_fields(client, monkeypatch):
+    from autotok import proxy_providers
+    from autotok.proxy_providers import ProxyProvider
+
+    monkeypatch.setattr(proxy_providers, "PROVIDERS", (
+        ProxyProvider(key="byteful", name="Byteful", tagline="t", signup_url="https://byteful.example",
+                      sponsor=True, paid_placement=True, blurb=("One.", "Two."), offer="10% off",
+                      promo_code="CODE10", term_ends="2027-06-08"),
+    ))
+    [data] = client.get("/api/proxy/providers").json()
+    assert data["paid_placement"] is True and data["sponsor"] is True
+    assert data["blurb"] == ["One.", "Two."]
+    assert data["offer"] == "10% off" and data["promo_code"] == "CODE10"
+    assert "term_ends" not in data
 
 
 def test_proxy_test_endpoint(client, saved_account, monkeypatch):

@@ -116,7 +116,8 @@ def cmd_setup(args, store: AccountStore) -> int:
         print("autotok setup is interactive; run it in a terminal. Without one, use:\n"
               "  autotok login -n <name> -p <proxy>", file=sys.stderr)
         return 2
-    return run_setup(store, on_live_url=_show_live_url)
+    # -q also hides the sponsored screen in the proxy step.
+    return run_setup(store, on_live_url=_show_live_url, show_sponsor=not args.quiet)
 
 
 def cmd_login(args, store: AccountStore) -> int:

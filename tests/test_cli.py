@@ -19,6 +19,16 @@ def test_setup_needs_a_terminal(capsys):
     assert "autotok login -n <name> -p <proxy>" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("argv, shown", [(("setup",), True), (("-q", "setup"), False)])
+def test_setup_quiet_hides_the_sponsor(monkeypatch, argv, shown):
+    seen = {}
+    monkeypatch.setattr("autotok.setup_wizard.run_setup", lambda store, **kw: seen.update(kw) or 0)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    assert run(*argv) == 0
+    assert seen["show_sponsor"] is shown
+
+
 def test_login_with_sessionid_and_proxy(capsys):
     assert run("login", "-n", "alice", "--sessionid", "s1", "--datacenter", "dc", "-p", "h.example:9") == 0
     acct = AccountStore().load("alice")

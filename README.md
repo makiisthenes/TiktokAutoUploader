@@ -114,6 +114,8 @@ computer. In Go code: `go get github.com/makiisthenes/TiktokAutoUploader/go`. Se
 
 > **Get 10% off residential proxies** with code `TIKTOKUPLOAD10` — [Get proxies from Byteful →](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=tiktokautouploader_github_sponsorship)
 
+Byteful is also the sponsored suggestion in `autotok setup` ([how it works and how to turn it off](#proxies)).
+
 <br>
 
 <!-- RapidProxy placement ended 5 December 2026 — restore this block to bring it back.
@@ -332,6 +334,14 @@ user:pass@host:port             host:port:user:pass      ← the export format m
 - Passwords are never printed: the CLI and web app show `http://user:****@host:port`.
 
 Need proxies? See our [sponsors](#sponsors).
+
+**Sponsored suggestion in `autotok setup`.** When a sponsor holds the placement, the proxy step of
+`autotok setup` shows one short screen about them, labelled as a paid placement, before the proxy
+menu. It appears once per machine, only for an account with no proxy yet, defaults to "No thanks"
+(Enter skips it), and sends nothing anywhere. It never appears outside `autotok setup` (not in
+`login`, `upload`, scripts, CI or the MCP server). To turn it off, pick "Don't show sponsor screens
+again" on the screen, run `autotok -q setup`, or set `AUTOTOK_NO_SPONSOR=1` in your environment or
+`.env`. Packagers can set `SPONSORED_STEP = None` in `autotok/proxy_providers.py`.
 
 ---
 
@@ -729,6 +739,7 @@ reads the same file. `.env` holds API keys, so never commit it (it's in `.gitign
 | `AUTOTOK_BROWSER` | Where login/signing browsers run: `local`, `browserbase`, `steel` | `local` |
 | `AUTOTOK_BROWSER_CHANNEL` | Use an installed browser, e.g. `chrome` | Playwright Chromium |
 | `AUTOTOK_BROWSER_PATH` | Full path to a Chrome/Chromium binary | Playwright Chromium |
+| `AUTOTOK_NO_SPONSOR` | `1` hides the sponsored screen in `autotok setup` ([details](#proxies)) | shown once |
 | `BROWSERBASE_API_KEY`, `BROWSERBASE_PROJECT_ID`, `BROWSERBASE_REGION`, `BROWSERBASE_PROXY_COUNTRY` | Browserbase settings | — |
 | `STEEL_API_KEY`, `STEEL_BASE_URL`, `STEEL_CONNECT_URL` | Steel settings (`STEEL_BASE_URL` for self-hosted) | Steel Cloud |
 
