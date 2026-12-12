@@ -93,6 +93,10 @@ class ProxyProviderRead(BaseModel):
     proxy_format: str
     steps: list[str]
     sponsor: bool
+    blurb: list[str] = []
+    offer: str = ""
+    promo_code: str = ""
+    paid_placement: bool = False  # a bought placement: shown as "Sponsored"
 
 
 # ---------- uploads (immediate) ---------------------------------------------

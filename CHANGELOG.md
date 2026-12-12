@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+- `autotok setup` can show one sponsored proxy suggestion inside its proxy step, before the proxy
+  menu. It is labelled as a paid placement and "not a recommendation", defaults to "No thanks",
+  appears at most once per machine per sponsor, never for an account that already has a proxy, and
+  makes no network request. Turn it off with `AUTOTOK_NO_SPONSOR=1`, `autotok -q setup`, or the
+  screen's "Don't show sponsor screens again" option (saved in `$AUTOTOK_HOME/state.json`). A set
+  `CI` variable also hides it. Sponsors are configured in `autotok/proxy_providers.py`
+  (`SPONSORED_STEP`, plus new `blurb`, `offer`, `promo_code` and `paid_placement` fields).
+- The web app's login page shows a provider's offer and promo code, and badges paid placements
+  "Sponsored". `GET /api/proxy/providers` returns the new fields.
+
+### Changed
+- The setup proxy menu marks sponsors "(sponsored)" instead of "(sponsor)".
+
 ### Fixed
 - A proxy written as `http://host:port:user:pass` (the provider export format with a scheme added,
   which isn't valid) was rejected with an error message that showed the password. The message no

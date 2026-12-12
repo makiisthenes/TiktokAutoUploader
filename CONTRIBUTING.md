@@ -64,6 +64,12 @@ folder, so TikTok's signing scripts are copied into `go/signer_js`; CI checks th
 Add a `ProxyProvider` to `PROVIDERS` in `autotok/proxy_providers.py` (the module docstring has an
 example). `autotok setup` and the web app's login page pick it up; nothing else needs to change.
 
+A bought placement must set `paid_placement=True`, so users are told it is paid ("Sponsored" in the
+CLI and the web app). One paid placement at a time can also get the sponsored screen in
+`autotok setup`: set `SPONSORED_STEP` to its `key`. That single variable is what keeps the screen
+exclusive. Its `signup_url` must be `https://`, or the screen is not shown. At end of term, comment
+the entry out and set `SPONSORED_STEP = None`: still one file, no logic or test changes.
+
 ## Licensing of contributions
 
 autotok is dual-licensed: the public code is released under the GNU AGPL v3.0,

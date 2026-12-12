@@ -18,6 +18,9 @@ Environment variables:
     Where the login and signing browser runs: ``local`` (default, Chromium on
     this machine), ``browserbase`` or ``steel``. See :mod:`autotok.browsers`
     for each provider's settings.
+``AUTOTOK_NO_SPONSOR``
+    ``1`` hides the sponsored screen in ``autotok setup``. See
+    :mod:`autotok.proxy_providers`.
 """
 from __future__ import annotations
 

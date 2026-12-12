@@ -7,6 +7,11 @@ import pytest
 # api.db builds its engine at import time; point it somewhere harmless first.
 os.environ.setdefault("TIKTOK_API_DB_PATH", str(Path(tempfile.mkdtemp()) / "import.db"))
 
+from autotok import proxy_providers as _proxy_providers  # noqa: E402
+
+# The provider data shipped this term, before the autouse fixture blanks it.
+SHIPPED_PROVIDERS = (_proxy_providers.PROVIDERS, _proxy_providers.SPONSORED_STEP)
+
 
 @pytest.fixture(autouse=True)
 def autotok_home(tmp_path, monkeypatch):
@@ -20,6 +25,13 @@ def autotok_home(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOTOK_VIDEOS_DIR", str(videos))
     # setenv (not delenv) so values set during a test, e.g. by `--browser`, are undone.
     monkeypatch.setenv("AUTOTOK_BROWSER", "local")
+    # CI sets CI=true, which turns sponsor screens off; tests opt in or out explicitly.
+    monkeypatch.setenv("CI", "")
+    monkeypatch.setenv("AUTOTOK_NO_SPONSOR", "")
+    # Start from no providers, whatever sponsor is shipped this term, so a sponsor
+    # swap never needs a test change. test_proxy_providers.py checks the shipped data.
+    monkeypatch.setattr(_proxy_providers, "PROVIDERS", ())
+    monkeypatch.setattr(_proxy_providers, "SPONSORED_STEP", None)
     for var in ("BROWSERBASE_API_KEY", "BROWSERBASE_PROJECT_ID", "BROWSERBASE_REGION", "BROWSERBASE_PROXY_COUNTRY",
                 "STEEL_API_KEY", "STEEL_BASE_URL", "STEEL_CONNECT_URL"):
         monkeypatch.setenv(var, "")

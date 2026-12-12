@@ -14,7 +14,7 @@ from .accounts import Account, AccountStore, validate_account_name
 from .browsers import CloudProvider, get_provider
 from .errors import AutotokError, ValidationError
 from .proxy import Proxy, check_proxy
-from .proxy_providers import ProxyProvider, proxy_providers
+from .proxy_providers import ProxyProvider, proxy_providers, signup_link, sponsored_step
 
 T = TypeVar("T")
 STEPS = 4
@@ -56,7 +56,8 @@ class TerminalUI:
 
 def run_setup(store: AccountStore, ui: UI | None = None, *,
               open_url: Callable[[str], object] = webbrowser.open,
-              on_live_url: Callable[[str], None] | None = None) -> int:
+              on_live_url: Callable[[str], None] | None = None,
+              show_sponsor: bool = True) -> int:
     ui = ui or TerminalUI()
     ui.heading("autotok setup")
     ui.say("Connect a TikTok account in four steps: browser, account name, proxy and login.")
@@ -70,7 +71,7 @@ def run_setup(store: AccountStore, ui: UI | None = None, *,
     name, existing = _account_step(ui, store)
 
     ui.heading(f"[3/{STEPS}] Proxy")
-    proxy = _proxy_step(ui, existing, open_url)
+    proxy = _proxy_step(ui, existing, open_url, show_sponsor=show_sponsor)
 
     ui.heading(f"[4/{STEPS}] Log in to TikTok")
     logged_in = _login_step(ui, store, name, proxy, existing, on_live_url)
@@ -147,19 +148,27 @@ def _account_step(ui: UI, store: AccountStore) -> tuple[str, Account | None]:
             return name, store.load(name)
 
 
-def _proxy_step(ui: UI, existing: Account | None, open_url: Callable[[str], object]) -> Proxy | None:
+def _proxy_step(ui: UI, existing: Account | None, open_url: Callable[[str], object], *,
+                show_sponsor: bool = True) -> Proxy | None:
     ui.say("A proxy gives this account its own IP address. Running several accounts? Use one")
     ui.say("residential proxy per account, with a sticky session (the same IP for hours).")
     current = existing.get_proxy() if existing else None
+    sponsor = _sponsor_to_show() if show_sponsor and not current else None
+    if sponsor and _sponsor_screen(ui, sponsor) == "open":
+        _open_provider(ui, sponsor, open_url)
+        proxy = _paste_proxy(ui)
+        if proxy is not _BACK:
+            return proxy
     while True:
         options: list = []
         if current:
             options.append(("keep", f"Keep the current proxy ({current.masked()})"))
         options.append(("own", "I have a proxy, paste it"))
         for p in proxy_providers():
-            sponsor = " (sponsor)" if p.sponsor else ""
-            options.append((p, f"Get a proxy from {p.name}{sponsor}: {p.tagline}"))
+            label = " (sponsored)" if p.sponsor else ""
+            options.append((p, f"Get a proxy from {p.name}{label}: {p.tagline}"))
         options.append(("none", "No proxy, connect directly"))
+        # options[0] is always "keep" or "own", never a provider: a sponsor is never the default.
         picked = ui.choose("Proxy for this account:", options, default=options[0][0])
         if picked == "keep":
             return current
@@ -172,12 +181,72 @@ def _proxy_step(ui: UI, existing: Account | None, open_url: Callable[[str], obje
             return proxy
 
 
-def _open_provider(ui: UI, provider: ProxyProvider, open_url: Callable[[str], object]) -> None:
-    ui.say(f"Opening {provider.name} in your browser: {provider.signup_url}")
+def _sponsor_to_show() -> ProxyProvider | None:
+    """The sponsor whose screen to show now, or None. Reads local files only; never raises."""
+    from . import state
+
+    provider = sponsored_step()
+    if provider is None:
+        return None
     try:
-        open_url(provider.signup_url)
+        if state.sponsors_disabled_locally() or state.seen_sponsor(provider.key):
+            return None
+    except Exception:  # a broken state file must not break setup
+        return None
+    return provider
+
+
+def _sponsor_screen(ui: UI, provider: ProxyProvider) -> str:
+    """Show the sponsored screen once. Returns "skip", "open" or "off".
+
+    Static text from autotok/proxy_providers.py only: no network request here.
+    """
+    from . import state
+
+    ui.say()
+    ui.say(f"Sponsored: {provider.name} (paid placement, keeps autotok free)")
+    ui.say(provider.tagline)
+    for line in provider.blurb:
+        ui.say(f"  {line}")
+    offer = _offer_line(provider)
+    if offer:
+        ui.say(f"  {offer}")
+    ui.say(f"  {signup_link(provider)}")
+    ui.say("autotok works with any proxy provider. This placement pays for the project; it is")
+    ui.say("not a recommendation, and nothing is sent anywhere either way.")
+    ui.say()
+    options = [
+        ("skip", "No thanks, carry on"),
+        ("open", f"Open {provider.name} in my browser"),
+        ("off", "Don't show sponsor screens again"),
+    ]
+    picked = ui.choose(f"{provider.name}?", options, default="skip")
+    state.mark_sponsor_seen(provider.key)
+    if picked == "off":
+        state.disable_sponsors_locally()
+        ui.say("Sponsor screens are off for this machine. To turn them back on, remove")
+        ui.say(f'"sponsors": false from {state.state_path()}.')
+    return picked
+
+
+def _offer_line(provider: ProxyProvider) -> str:
+    if provider.offer and provider.promo_code:
+        return f"{provider.offer} with code {provider.promo_code}"
+    if provider.promo_code:
+        return f"Use code {provider.promo_code}"
+    return provider.offer
+
+
+def _open_provider(ui: UI, provider: ProxyProvider, open_url: Callable[[str], object]) -> None:
+    url = signup_link(provider)
+    ui.say(f"Opening {provider.name} in your browser: {url}")
+    try:
+        open_url(url)
     except Exception:  # no desktop browser (servers, containers): the link is printed above
         pass
+    offer = _offer_line(provider)
+    if offer:
+        ui.say(f"{offer}.")
     for i, step in enumerate(provider.steps, 1):
         ui.say(f"  {i}. {step}")
     ui.say(f"Then come back and paste the proxy here ({provider.proxy_format}).")
