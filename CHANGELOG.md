@@ -13,6 +13,9 @@
 - The web app's login page shows a provider's offer and promo code, and badges paid placements
   "Sponsored". `GET /api/proxy/providers` returns the new fields.
 
+- Byteful is the sponsored proxy provider in `autotok setup` and on the web app's login page
+  (paid placement until 8 June 2027).
+
 ### Changed
 - The setup proxy menu marks sponsors "(sponsored)" instead of "(sponsor)".
 

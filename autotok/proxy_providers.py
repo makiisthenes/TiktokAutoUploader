@@ -75,10 +75,36 @@ class ProxyProvider:
         }
 
 
-PROVIDERS: tuple[ProxyProvider, ...] = ()
+# Byteful: six-month paid placement, 8 December 2026 to 8 June 2027, including the
+# sponsored screen in `autotok setup` (SPONSORED_STEP below). At end of term, comment
+# this entry out and set SPONSORED_STEP = None; no other file needs to change.
+PROVIDERS: tuple[ProxyProvider, ...] = (
+    ProxyProvider(
+        key="byteful",
+        name="Byteful",
+        tagline="Ethical residential, mobile, ISP and datacenter proxies",
+        signup_url=("https://byteful.com/?utm_source=autotok-cli&utm_medium=cli-sponsor"
+                    "&utm_campaign=tiktokautouploader_github_sponsorship"),
+        proxy_format="host:port:user:pass",
+        steps=(
+            "Create an account and add residential traffic.",
+            "Create a sticky-session endpoint, same IP for 30 minutes or more.",
+            "Copy it in host:port:user:pass format.",
+        ),
+        sponsor=True,
+        paid_placement=True,
+        blurb=(
+            "Ethically sourced proxies, built in the UK.",
+            "Also offers scraping and AI automation tools.",
+        ),
+        offer="10% off residential proxies",
+        promo_code="TIKTOKUPLOAD10",
+        term_ends="2027-06-08",
+    ),
+)
 
 # Key of the one provider that gets the sponsored screen in `autotok setup`, or None.
-SPONSORED_STEP: str | None = None
+SPONSORED_STEP: str | None = "byteful"
 
 
 def proxy_providers() -> list[ProxyProvider]:

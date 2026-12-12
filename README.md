@@ -114,6 +114,8 @@ computer. In Go code: `go get github.com/makiisthenes/TiktokAutoUploader/go`. Se
 
 > **Get 10% off residential proxies** with code `TIKTOKUPLOAD10` — [Get proxies from Byteful →](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=tiktokautouploader_github_sponsorship)
 
+Byteful is also the sponsored suggestion in `autotok setup` ([how it works and how to turn it off](#proxies)).
+
 <br>
 
 <!-- RapidProxy placement ended 5 December 2026 — restore this block to bring it back.
