@@ -32,6 +32,17 @@ def test_login_refuses_to_overwrite_without_force(saved_account, capsys, monkeyp
     assert "already saved" in capsys.readouterr().out and not called
 
 
+def test_login_works_for_an_account_saved_with_only_a_proxy(monkeypatch):
+    # What `autotok setup` leaves when the proxy was added to the account file by hand.
+    from autotok import Account
+
+    AccountStore().save(Account(name="bob", proxy="http://u:p@h.example:8000"))
+    seen = {}
+    monkeypatch.setattr("autotok.auth.login_interactive", lambda name, **k: seen.update(k))
+    assert run("login", "-n", "bob") == 0
+    assert seen["proxy"] == "http://u:p@h.example:8000"
+
+
 def test_relogin_keeps_saved_proxy(saved_account, monkeypatch):
     seen = {}
     monkeypatch.setattr("autotok.auth.login_interactive", lambda name, **k: seen.update(k))

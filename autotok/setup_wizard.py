@@ -1,8 +1,9 @@
 """``autotok setup``: connect a TikTok account step by step.
 
 Walks through what the README's Getting started section does by hand: the
-browser, the account name, a proxy (the user's own, or one from a provider in
-:mod:`autotok.proxy_providers`), a proxy test and the TikTok login.
+browser, the account name, a proxy (from the recommended provider in
+:mod:`autotok.proxy_providers`, pasted here, or written into the account file by
+hand), a proxy test and the TikTok login.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from .accounts import Account, AccountStore, validate_account_name
 from .browsers import CloudProvider, get_provider
 from .errors import AutotokError, ValidationError
 from .proxy import Proxy, check_proxy
-from .proxy_providers import ProxyProvider, proxy_providers
+from .proxy_providers import SuggestedProvider, suggested_provider
 
 T = TypeVar("T")
 STEPS = 4
@@ -70,7 +71,7 @@ def run_setup(store: AccountStore, ui: UI | None = None, *,
     name, existing = _account_step(ui, store)
 
     ui.heading(f"[3/{STEPS}] Proxy")
-    proxy = _proxy_step(ui, existing, open_url)
+    proxy = _proxy_step(ui, store, name, existing, open_url)
 
     ui.heading(f"[4/{STEPS}] Log in to TikTok")
     logged_in = _login_step(ui, store, name, proxy, existing, on_live_url)
@@ -90,6 +91,10 @@ def run_setup(store: AccountStore, ui: UI | None = None, *,
         else:
             ui.say("Log in when you're ready:")
         ui.say(f"  autotok login -n {name} --force")
+    elif store.exists(name):  # new account whose proxy was written into its file by hand
+        ui.heading("Saved")
+        ui.say(f"'{name}' is saved{via}. Log in when you're ready:")
+        ui.say(f"  autotok login -n {name}")
     else:
         ui.heading("Not saved yet")
         ui.say("The account is saved when you log in. When you're ready, run:")
@@ -147,73 +152,145 @@ def _account_step(ui: UI, store: AccountStore) -> tuple[str, Account | None]:
             return name, store.load(name)
 
 
-def _proxy_step(ui: UI, existing: Account | None, open_url: Callable[[str], object]) -> Proxy | None:
+def _proxy_step(ui: UI, store: AccountStore, name: str, existing: Account | None,
+                open_url: Callable[[str], object]) -> Proxy | None:
     ui.say("A proxy gives this account its own IP address. Running several accounts? Use one")
     ui.say("residential proxy per account, with a sticky session (the same IP for hours).")
     current = existing.get_proxy() if existing else None
+    suggested = suggested_provider()
     while True:
         options: list = []
         if current:
             options.append(("keep", f"Keep the current proxy ({current.masked()})"))
-        options.append(("own", "I have a proxy, paste it"))
-        for p in proxy_providers():
-            sponsor = " (sponsor)" if p.sponsor else ""
-            options.append((p, f"Get a proxy from {p.name}{sponsor}: {p.tagline}"))
+        if suggested:
+            options.append(("recommended", f"Yes, use our recommended provider: {suggested.name} (sponsor)"))
+        options.append(("own", "Yes, set up my own proxy here"))
+        options.append(("manual", "Yes, I'll add it to the account file myself"))
         options.append(("none", "No proxy, connect directly"))
-        picked = ui.choose("Proxy for this account:", options, default=options[0][0])
+        picked = ui.choose("Would you like to use a proxy for this account?", options,
+                           default="keep" if current else "own")
         if picked == "keep":
             return current
         if picked == "none":
             return None
-        if isinstance(picked, ProxyProvider):
-            _open_provider(ui, picked, open_url)
-        proxy = _paste_proxy(ui)
+        if picked == "recommended":
+            _open_suggested(ui, suggested, open_url)
+            proxy = _paste_proxy(ui)
+        elif picked == "own":
+            ui.say("Paste the proxy your provider gave you. Any of these formats works:")
+            ui.say("  host:port:user:pass    http://user:pass@host:port    socks5://host:port")
+            proxy = _paste_proxy(ui)
+        else:
+            proxy = _manual_proxy(ui, store, name)
         if proxy is not _BACK:
             return proxy
 
 
-def _open_provider(ui: UI, provider: ProxyProvider, open_url: Callable[[str], object]) -> None:
-    ui.say(f"Opening {provider.name} in your browser: {provider.signup_url}")
+def _open_suggested(ui: UI, provider: SuggestedProvider, open_url: Callable[[str], object]) -> None:
+    ui.say(f"Opening {provider.name} in your browser: {provider.url}")
     try:
-        open_url(provider.signup_url)
+        open_url(provider.url)
     except Exception:  # no desktop browser (servers, containers): the link is printed above
         pass
-    for i, step in enumerate(provider.steps, 1):
-        ui.say(f"  {i}. {step}")
-    ui.say(f"Then come back and paste the proxy here ({provider.proxy_format}).")
+    ui.say("Sign up there and create a proxy (residential, sticky session), then paste it here.")
 
 
 def _paste_proxy(ui: UI):
     """Ask for a proxy and test it. Returns a Proxy, or _BACK."""
-    local = not isinstance(get_provider(), CloudProvider)
     while True:
         raw = ui.ask("Proxy (Enter to go back):").strip()
         if not raw:
             return _BACK
         try:
-            proxy = Proxy.parse(raw)
-            if local:
-                proxy.for_playwright()  # the login browser has to be able to use it
+            proxy = _usable(Proxy.parse(raw))
         except ValidationError as exc:
             ui.say(f"  {exc}")
             continue
-        ui.say(f"Testing {proxy.masked()}...")
-        try:
-            ip = check_proxy(proxy)
-        except AutotokError as exc:
-            ui.say(f"  {exc}")
-            action = ui.choose("The proxy didn't work. What now?", [
-                ("retry", "Paste a different proxy"),
-                ("use", "Use it anyway"),
-                ("back", "Go back"),
-            ])
-            if action == "use":
-                return proxy
-            if action == "back":
+        result = _test_proxy(ui, proxy, retry="Paste a different proxy")
+        if result is not None:
+            return result
+
+
+def _manual_proxy(ui: UI, store: AccountStore, name: str):
+    """Point the user at the account file, wait while they edit it, then read and test the proxy.
+
+    Returns a Proxy, or _BACK. A file created here for a new account is removed again if
+    the user goes back or stops setup, so nothing half-made is left behind.
+    """
+    created = not store.exists(name)
+    if created:
+        store.save(Account(name=name))
+    path = store.path_for(name)
+    ui.say("The proxy is saved in this account's file. Open it in any text editor:")
+    ui.say(f"  {path}")
+    ui.say('Set the "proxy" line to your proxy and save the file, for example:')
+    ui.say('  "proxy": "http://user:pass@host:port",')
+    try:
+        while True:
+            if not ui.choose("Saved the file?", [(True, "Yes, read the proxy from the file"),
+                                                 (False, "Go back")]):
+                if created:
+                    store.delete(name)
                 return _BACK
-            continue
-        ui.say(f"  It works. TikTok will see IP {ip}.")
-        return proxy
+            try:
+                proxy = store.load(name).get_proxy()
+                if proxy is None:
+                    ui.say('  The file has no proxy yet: "proxy" is still null.')
+                    continue
+                proxy = _usable(proxy)
+            except (AutotokError, ValueError, OSError) as exc:
+                ui.say(f"  Couldn't read the proxy from {path}: {exc}")
+                continue
+            result = _test_proxy(ui, proxy, retry="Edit the file again")
+            if result is _BACK and created:
+                store.delete(name)
+            if result is not None:
+                return result
+    except BaseException:  # Ctrl+C: don't leave an empty account behind
+        if created:
+            _remove_unfinished(store, name)
+        raise
+
+
+def _remove_unfinished(store: AccountStore, name: str) -> None:
+    """Delete an account file this wizard made, unless it somehow holds a session. Never raises."""
+    try:
+        if store.load(name).has_session:
+            return
+    except Exception:  # unreadable (e.g. half-edited JSON): ours, and useless, so remove it
+        pass
+    try:
+        store.delete(name)
+    except OSError:
+        pass
+
+
+def _usable(proxy: Proxy) -> Proxy:
+    """Raise ValidationError if the login browser can't use this proxy."""
+    if not isinstance(get_provider(), CloudProvider):
+        proxy.for_playwright()
+    return proxy
+
+
+def _test_proxy(ui: UI, proxy: Proxy, *, retry: str):
+    """Test the proxy. Returns the Proxy to use, _BACK, or None to try another."""
+    ui.say(f"Testing {proxy.masked()}...")
+    try:
+        ip = check_proxy(proxy)
+    except AutotokError as exc:
+        ui.say(f"  {exc}")
+        action = ui.choose("The proxy didn't work. What now?", [
+            ("retry", retry),
+            ("use", "Use it anyway"),
+            ("back", "Go back"),
+        ])
+        if action == "use":
+            return proxy
+        if action == "back":
+            return _BACK
+        return None
+    ui.say(f"  It works. TikTok will see IP {ip}.")
+    return proxy
 
 
 def _login_step(ui: UI, store: AccountStore, name: str, proxy: Proxy | None,

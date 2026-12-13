@@ -7,6 +7,11 @@ import pytest
 # api.db builds its engine at import time; point it somewhere harmless first.
 os.environ.setdefault("TIKTOK_API_DB_PATH", str(Path(tempfile.mkdtemp()) / "import.db"))
 
+from autotok import proxy_providers as _proxy_providers  # noqa: E402
+
+# The recommended provider shipped in the code, before the autouse fixture blanks it.
+SHIPPED_SUGGESTED_PROVIDER = _proxy_providers.SUGGESTED_PROXY_PROVIDER
+
 
 @pytest.fixture(autouse=True)
 def autotok_home(tmp_path, monkeypatch):
@@ -23,6 +28,9 @@ def autotok_home(tmp_path, monkeypatch):
     for var in ("BROWSERBASE_API_KEY", "BROWSERBASE_PROJECT_ID", "BROWSERBASE_REGION", "BROWSERBASE_PROXY_COUNTRY",
                 "STEEL_API_KEY", "STEEL_BASE_URL", "STEEL_CONNECT_URL"):
         monkeypatch.setenv(var, "")
+    # Start with no recommended provider, whichever sponsor the code ships, so changing
+    # sponsor never needs a test change. test_proxy_providers.py checks the shipped entry.
+    monkeypatch.setattr(_proxy_providers, "SUGGESTED_PROXY_PROVIDER", None)
     monkeypatch.chdir(work)
     return home
 

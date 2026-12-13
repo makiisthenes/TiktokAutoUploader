@@ -123,7 +123,7 @@ def cmd_login(args, store: AccountStore) -> int:
     from .auth import import_session, login_interactive
 
     existing = store.load(args.name) if store.exists(args.name) else None
-    if existing and not args.force and not args.sessionid:
+    if existing and existing.has_session and not args.force and not args.sessionid:
         print(f"A session for '{args.name}' is already saved. Use --force to log in again.")
         return 0
     # Logging in again keeps the account's saved proxy unless -p is given.
