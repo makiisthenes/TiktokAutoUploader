@@ -9,6 +9,7 @@
   waits while you edit it, then reads and tests the proxy), or no proxy. The recommended provider
   is one entry, a name and a link, in `SUGGESTED_PROXY_PROVIDER` in `autotok/proxy_providers.py`.
   The setup menu no longer lists the web app's `PROVIDERS`.
+- Byteful is the recommended proxy provider in `autotok setup` (sponsor).
 
 ### Fixed
 - `autotok login -n <name>` refused to log in to an account saved with a proxy but no session yet

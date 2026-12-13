@@ -32,7 +32,11 @@ class SuggestedProvider:
     url: str  # opened when the user picks it; must start with https://
 
 
-SUGGESTED_PROXY_PROVIDER: SuggestedProvider | None = None
+SUGGESTED_PROXY_PROVIDER: SuggestedProvider | None = SuggestedProvider(
+    name="Byteful",
+    url="https://byteful.com/?utm_source=autotok-cli&utm_medium=cli-sponsor"
+        "&utm_campaign=tiktokautouploader_github_sponsorship",
+)
 
 
 def suggested_provider() -> SuggestedProvider | None:
