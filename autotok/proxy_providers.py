@@ -24,6 +24,7 @@ field. It starts empty. To feature a provider there, add a :class:`ProxyProvider
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -47,8 +48,13 @@ def suggested_provider() -> SuggestedProvider | None:
     p = SUGGESTED_PROXY_PROVIDER
     if not isinstance(p, SuggestedProvider):
         return None
-    if not (isinstance(p.name, str) and p.name.strip() and isinstance(p.url, str)
-            and p.url.lower().startswith("https://")):
+    if not (isinstance(p.name, str) and p.name.strip() and isinstance(p.url, str)):
+        return None
+    try:
+        parts = urlsplit(p.url.strip())
+        if parts.scheme.lower() != "https" or not parts.hostname:
+            return None
+    except ValueError:
         return None
     return p
 

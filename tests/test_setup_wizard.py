@@ -141,6 +141,8 @@ def test_no_recommended_provider_when_none_is_set(wizard):
     SuggestedProvider(name="", url="https://acme.example"),
     SuggestedProvider(name="Acme", url=""),
     SuggestedProvider(name="Acme", url="http://acme.example"),
+    SuggestedProvider(name="Acme", url="https://"),
+    SuggestedProvider(name="Acme", url="https://[::1"),
     "Acme",
 ])
 def test_a_broken_recommended_provider_is_hidden(wizard, monkeypatch, broken):
