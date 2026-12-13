@@ -59,10 +59,16 @@ folder, so TikTok's signing scripts are copied into `go/signer_js`; CI checks th
 | `docker-compose.yml` | Runs the web app: `docker compose up --build` |
 | `cli.py` | Kept so `python cli.py ...` from 1.x still works |
 
-## Adding a proxy provider
+## Changing the recommended proxy provider
+
+`autotok setup` recommends one proxy provider (our sponsor). It is set by `SUGGESTED_PROXY_PROVIDER`
+in `autotok/proxy_providers.py`: a name and an `https://` link, nothing else. Edit those two values
+to change sponsor, or set it to `None` to show no recommendation. Nothing else needs to change.
+
+## Adding a proxy provider to the web app
 
 Add a `ProxyProvider` to `PROVIDERS` in `autotok/proxy_providers.py` (the module docstring has an
-example). `autotok setup` and the web app's login page pick it up; nothing else needs to change.
+example). The web app's login page picks it up; nothing else needs to change.
 
 ## Licensing of contributions
 

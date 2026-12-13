@@ -300,7 +300,10 @@ every account its own proxy, and uses it **everywhere** that account talks to Ti
 
 **Set, change and test proxies**
 
-`autotok setup` asks for the proxy, tests it and logs in through it. To do it by hand:
+`autotok setup` asks whether you want a proxy, tests it and logs in through it. Its proxy step
+offers: our recommended provider (a sponsor; this opens their sign-up page, then you paste the
+proxy), pasting your own proxy, adding it to the account file yourself (setup shows the file and
+waits while you edit it), or no proxy. To do it by hand:
 
 ```bash
 autotok login -n alice -p http://user:pass@gate.example.com:7000   # set at login

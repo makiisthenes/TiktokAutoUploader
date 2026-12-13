@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+- `autotok setup` asks "Would you like to use a proxy for this account?" with these options: our
+  recommended provider (a sponsor: it opens their sign-up page, then you paste the proxy), set up
+  your own proxy (paste and test it), add it to the account file yourself (setup shows the file,
+  waits while you edit it, then reads and tests the proxy), or no proxy. The recommended provider
+  is one entry, a name and a link, in `SUGGESTED_PROXY_PROVIDER` in `autotok/proxy_providers.py`.
+  The setup menu no longer lists the web app's `PROVIDERS`.
+
+### Fixed
+- `autotok login -n <name>` refused to log in to an account saved with a proxy but no session yet
+  ("already saved, use --force").
+
 ### Fixed
 - A proxy written as `http://host:port:user:pass` (the provider export format with a scheme added,
   which isn't valid) was rejected with an error message that showed the password. The message no
